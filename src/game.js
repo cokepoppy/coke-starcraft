@@ -1819,8 +1819,9 @@
   }
   function resolveUnitAnimationState(e) {
     const sheetLookupKey = (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type;
+    const frozen = (Number(e.stasisTimer) || 0) > 0 || (Number(e.lockdownTimer) || 0) > 0;
     const movingIntent = e.state === 'move' || e.state === 'attackMove' || e.state === 'patrol' || e.state === 'gather' || e.state === 'returnCargo';
-    const moving = (e.movedThisTick !== undefined) ? (!!e.movedThisTick || (movingIntent && e.movedThisTick !== false)) : movingIntent;
+    const moving = frozen ? false : ((e.movedThisTick !== undefined) ? (!!e.movedThisTick || (movingIntent && e.movedThisTick !== false)) : movingIntent);
     const effAng = e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0);
     const dir8 = ((Math.round(effAng / (Math.PI / 4)) % 8) + 8) % 8; // 0:E,1:SE,2:S,3:SW,4:W,5:NW,6:N,7:NE
     const facingNorth = (dir8 === 5 || dir8 === 6 || dir8 === 7);
@@ -1860,7 +1861,7 @@
       } else if (animState === 'walk') {
         frameIdx = Math.floor((Number(e.walkAnimTime) || 0) * sheetFps) % fTotal;
       } else {
-        frameIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * sheetFps + (e.id || 0)) % fTotal) : 0;
+        frameIdx = (!frozen && fTotal >= 2) ? (Math.floor((G.time || 0) * sheetFps + (e.id || 0)) % fTotal) : 0;
       }
     }
     return {
@@ -1876,7 +1877,8 @@
     const attackFps = (attackSheet && Number.isFinite(attackSheet.fps) && attackSheet.fps > 0) ? attackSheet.fps : 12;
     const attackDuration = (attackSheet && attackSheet.img) ? Math.max(0.001, (Number(attackSheet.frames) || 1) / attackFps) : 0;
     const attackElapsed = Number(e && e.attackAnimTime) || 0;
-    const attackPlaying = ((Number(e && e.recoil) || 0) > 0.08) || (!!(e && e.attackAnimActive) && attackDuration > 0 && attackElapsed < attackDuration);
+    const frozen = !!(e && e.underConstruction) || (Number(e && e.stasisTimer) || 0) > 0 || (e && typeof isBuildingPowered === 'function' && !isBuildingPowered(e));
+    const attackPlaying = !(e && e.underConstruction) && (((Number(e && e.recoil) || 0) > 0.08) || (!!(e && e.attackAnimActive) && attackDuration > 0 && attackElapsed < attackDuration));
     const animState = attackPlaying ? 'attack' : ((e && e.lifted) ? 'walk' : 'idle');
     const sheet = bBundle ? (bBundle.img ? bBundle : (bBundle[animState] || bBundle.default || bBundle.idle || null)) : null;
     const hasSpriteSheet = !!(sheet && sheet.img);
@@ -1902,7 +1904,7 @@
       } else if (animState === 'walk') {
         frameIdx = Math.floor((Number(e && e.walkAnimTime) || 0) * bFps) % fTotal;
       } else {
-        frameIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * bFps + ((e && e.id) || 0)) % fTotal) : 0;
+        frameIdx = (!frozen && fTotal >= 2) ? (Math.floor((G.time || 0) * bFps + ((e && e.id) || 0)) % fTotal) : 0;
       }
     }
     return {
@@ -2709,13 +2711,16 @@
         }
       }
 
-      if (e.recoil > 0) e.recoil = Math.max(0, e.recoil - dt * 5);
-      if (e.attackAnimActive || e.recoil > 0) {
-        e.attackAnimTime = (Number(e.attackAnimTime) || 0) + dt;
-        const _atkDur = getEntityAttackClipDuration(e);
-        if (e.recoil <= 0 && e.attackAnimTime >= _atkDur) {
-          e.attackAnimActive = false;
-          e.attackAnimTime = 0;
+      const _frozenAnim = (Number(e.stasisTimer) || 0) > 0 || (Number(e.lockdownTimer) || 0) > 0;
+      if (!_frozenAnim) {
+        if (e.recoil > 0) e.recoil = Math.max(0, e.recoil - dt * 5);
+        if (e.attackAnimActive || e.recoil > 0) {
+          e.attackAnimTime = (Number(e.attackAnimTime) || 0) + dt;
+          const _atkDur = getEntityAttackClipDuration(e);
+          if (e.recoil <= 0 && e.attackAnimTime >= _atkDur) {
+            e.attackAnimActive = false;
+            e.attackAnimTime = 0;
+          }
         }
       }
       // Damaged Heavy Mech/Capital Units (<38% HP) trail authentic battle smoke!
@@ -3088,6 +3093,7 @@
             const eligible = tgtFly ? shooters.filter(c => !c.def.groundOnly) : shooters;
             if (eligible.length > 0) {
               const totalDmg = eligible.reduce((acc, c) => acc + (c.def.dmg || 7), 0);
+              const bAng = Math.atan2(enemy.y - b.y, enemy.x - b.x); b.angle = bAng; b.turretAngle = bAng; b.renderAngle = bAng;
               b.cd = b.def.cooldown; startEntityAttackAnimation(b);
               const audible = isVisibleAt(b.x, b.y) || b.team === TEAM_PLAYER;
               if (audible) SFX.rifle();
@@ -3510,6 +3516,11 @@
     const dmg = baseDmg + bonus + vetBonus;
     const baseCd = isSiege ? attacker.def.siegeCooldown : attacker.def.cooldown;
     attacker.cd = baseCd / (attacker.stimTimer > 0 ? 1.6 : 1.0);
+    // Protoss Disruption Web disables attacks from ground units/buildings inside the web BEFORE triggering attack anim or muzzle flash
+    if (!attacker.def.flying && !attacker.lifted && G.dwebs.some(dw => dist(attacker.x, attacker.y, dw.x, dw.y) <= (dw.r || 95))) {
+      G.floatTexts.push({ x: attacker.x, y: attacker.y - 16, text: 'WEB!', color: '#b488ff', life: 0.6 });
+      return;
+    }
     const muzzleAng = Math.atan2(target.y - attacker.y, target.x - attacker.x);
     attacker.angle = muzzleAng;
     attacker.turretAngle = muzzleAng;
@@ -3523,12 +3534,6 @@
     const splash = isSiege ? attacker.def.siegeSplash : (attacker.def.splash || 0);
     const projType = isSiege ? 'siegeShell' : ((tgtFly && attacker.def.airProj) ? attacker.def.airProj : attacker.def.proj);
     const audible = isVisibleAt(attacker.x, attacker.y) || attacker.team === TEAM_PLAYER;
-
-    // Protoss Disruption Web disables attacks from ground units/buildings inside the web
-    if (!attacker.def.flying && !attacker.lifted && G.dwebs.some(dw => dist(attacker.x, attacker.y, dw.x, dw.y) <= (dw.r || 95))) {
-      G.floatTexts.push({ x: attacker.x, y: attacker.y - 16, text: 'WEB!', color: '#b488ff', life: 0.6 });
-      return;
-    }
     // Zerg Dark Swarm blocks all non-melee ranged fire against targets inside the cloud!
     if (projType !== 'melee' && !isSiege && splash <= 0 && !target.def.flying && !target.lifted && G.swarms.some(sw => dist(target.x, target.y, sw.x, sw.y) <= (sw.r || 102))) {
       G.floatTexts.push({ x: target.x, y: target.y - 16, text: 'SWARM!', color: '#f8a838', life: 0.65 });
@@ -3547,6 +3552,10 @@
       dealDamage(attacker, target, dmg, splash);
       spawnExplosion(attacker.x, attacker.y - 6, splash > 0 ? 44 : 22, splash > 0 ? '#88ff38' : '#ff6830');
       if (splash > 0) { G.ripples.push({ x: attacker.x, y: attacker.y, t: 0, maxT: 0.75, color: '#78ff48', maxR: splash }); G.shake = Math.max(G.shake, 7); }
+      if (!attacker._deadFx && G.deathAnims) {
+        attacker._deadFx = true;
+        G.deathAnims.push({ type: attacker.type, sheetKey: attacker.type, team: attacker.team, x: attacker.x, y: attacker.y, r: attacker.def.r || 14, race: attacker.def.protoss ? 'protoss' : (attacker.def.zerg ? 'zerg' : (attacker.def.mech || attacker.def.flying ? 'mech' : 'bio')), angle: (attacker.renderAngle !== undefined ? attacker.renderAngle : (attacker.angle || 0)), flip: Math.cos(attacker.angle || 0) < 0, t: 0, maxT: getEntityDeathClipDuration(attacker) });
+      }
       attacker.hp = 0; G.selectedIds.delete(attacker.id);
       return;
     }
@@ -8066,7 +8075,7 @@
         tip: '异虫潜地 (Burrow)：钻入地下隐身伏击并加速回血，再次按下钻出地面突袭！',
         fn: () => {
           const next = !anyBur;
-          activeSub.filter(u => (u.type === 'zergling' || u.type === 'hydralisk' || u.type === 'lurker') && !(u.stasisTimer > 0)).forEach(u => { u.burrowed = next; u.state = 'idle'; u.waypoints = []; u.targetId = null; });
+          activeSub.filter(u => (u.type === 'zergling' || u.type === 'hydralisk' || u.type === 'lurker') && !(u.stasisTimer > 0)).forEach(u => { u.burrowed = next; u.state = 'idle'; u.waypoints = []; u.targetId = null; u.attackAnimActive = false; u.attackAnimTime = 0; u.recoil = 0; u.movedThisTick = false; });
           SFX.burrow(); addAlert(next ? '异虫已潜入地下隐蔽！(Burrowed)' : '异虫破土而出发起突袭！', 'info'); refreshHud();
         }
       };
@@ -8127,7 +8136,7 @@
         tip: '潜地 (Burrow)：钻入地下进入隐身状态并加速回血，需反隐单位才能侦测！',
         fn: () => {
           const nextState = !anyBur;
-          bz.filter(u => !(u.stasisTimer > 0)).forEach(u => { u.burrowed = nextState; u.state = 'idle'; u.waypoints = []; u.targetId = null; });
+          bz.filter(u => !(u.stasisTimer > 0)).forEach(u => { u.burrowed = nextState; u.state = 'idle'; u.waypoints = []; u.targetId = null; u.attackAnimActive = false; u.attackAnimTime = 0; u.recoil = 0; u.movedThisTick = false; });
           SFX.click(); recordAction(); addAlert(nextState ? '异虫单位已潜地隐身！' : '异虫单位已钻出地面！', 'info'); refreshHud();
         }
       };
@@ -9543,7 +9552,7 @@
         const ml = document.getElementById('modal-log');
         if (ma && ma.style.display === 'block') {
           if (typeof _spritePreviewTimer !== 'undefined' && _spritePreviewTimer) { clearInterval(_spritePreviewTimer); _spritePreviewTimer = null; }
-          ma.style.display = 'none'; G.paused = false; document.getElementById('overlay-screen').classList.add('hidden'); syncPauseBanner(); SFX.click();
+          SFX.stopPreviewAudio(); SFX.stopActiveBufferSources(); ma.style.display = 'none'; G.paused = false; document.getElementById('overlay-screen').classList.add('hidden'); syncPauseBanner();
         }
         else if (mo && mo.style.display === 'block') closeObjectivesModal();
         else if (ml && ml.style.display === 'block') closeMessageLogModal();
@@ -10128,9 +10137,23 @@
     { key: 'photon',      label: '光子炮台射击 (Photon)', preview: () => SFX.previewSfxSlot('photon', () => SFX.photon()) },
     { key: 'laser',       label: '空军激光射击 (Laser)', preview: () => SFX.previewSfxSlot('laser', () => SFX.laser()) },
     { key: 'missile',     label: '防空导弹发射 (Missile)', preview: () => SFX.previewSfxSlot('missile', () => SFX.missile()) },
+    { key: 'scan',        label: '雷达扫描 (Comsat Scan)', preview: () => SFX.previewSfxSlot('scan', () => SFX.scan()) },
+    { key: 'cloak',       label: '隐形启动/解除 (Cloak)', preview: () => SFX.previewSfxSlot('cloak', () => SFX.cloak()) },
+    { key: 'heal',        label: '医疗兵治疗 (Medic Heal)', preview: () => SFX.previewSfxSlot('heal', () => SFX.heal()) },
+    { key: 'matrix',      label: '防御矩阵 (Defensive Matrix)', preview: () => SFX.previewSfxSlot('matrix', () => SFX.matrix()) },
+    { key: 'irradiate',   label: '辐射技能 (Irradiate)', preview: () => SFX.previewSfxSlot('irradiate', () => SFX.irradiate()) },
+    { key: 'swarm',       label: '黑暗虫群 (Dark Swarm)', preview: () => SFX.previewSfxSlot('swarm', () => SFX.swarm()) },
+    { key: 'plague',      label: '瘟疫毒云 (Plague)', preview: () => SFX.previewSfxSlot('plague', () => SFX.plague()) },
+    { key: 'consume',     label: '吞噬回能 (Consume)', preview: () => SFX.previewSfxSlot('consume', () => SFX.consume()) },
+    { key: 'stasis',      label: '静滞力场 (Stasis Field)', preview: () => SFX.previewSfxSlot('stasis', () => SFX.stasis()) },
     { key: 'click',       label: 'UI 点击音效',          preview: () => SFX.previewSfxSlot('click', () => SFX.click()) },
     { key: 'place',       label: '建筑放置音效',         preview: () => SFX.previewSfxSlot('place', () => SFX.place()) },
     { key: 'ready',       label: '建造/训练完成音',      preview: () => SFX.previewSfxSlot('ready', () => SFX.ready()) },
+    { key: 'order',       label: 'UI 指令确认音效 (Order)', preview: () => SFX.previewSfxSlot('order', () => SFX.order()) },
+    { key: 'error',       label: 'UI 操作错误音效 (Error)', preview: () => SFX.previewSfxSlot('error', () => SFX.error()) },
+    { key: 'alert',       label: 'UI 警报提示音效 (Alert)', preview: () => SFX.previewSfxSlot('alert', () => SFX.alert()) },
+    { key: 'victory',     label: '终局胜利音效 (Victory)', preview: () => SFX.previewSfxSlot('victory', () => SFX.victoryFanfare()) },
+    { key: 'defeat',      label: '终局失败音效 (Defeat)', preview: () => SFX.previewSfxSlot('defeat', () => SFX.defeatFanfare()) },
     { key: 'voice_scv',           label: '单位语音：SCV 工程车 (SCV)',         preview: () => { SFX.unlock(); if (!SFX.playUnitVoice('scv', 'what', 0.85)) showRadioSubtitle('SCV', '"SCV good to go, sir!"（当前无本地原声）'); } },
     { key: 'voice_marine',        label: '单位语音：机枪兵 (Marine)',          preview: () => { SFX.unlock(); if (!SFX.playUnitVoice('marine', 'what', 0.85)) showRadioSubtitle('机枪兵', '"You wanna piece of me, boy?"（当前无本地原声）'); } },
     { key: 'voice_firebat',       label: '单位语音：火蝠 (Firebat)',           preview: () => { SFX.unlock(); if (!SFX.playUnitVoice('firebat', 'what', 0.85)) showRadioSubtitle('火蝠', '"Need a light?"（当前无本地原声）'); } },
@@ -10206,11 +10229,11 @@
       const cespFiles = allRecs.filter(r => r && (r.sourceType === 'user_local_cesp_manifest' || r.sourceType === 'user_local_cesp_folder')).length;
       if (totalFiles === 0) {
         stEl.style.background = '#261212'; stEl.style.borderColor = '#c85848'; stEl.style.color = '#ffb8a8';
-        stEl.innerHTML = `⚠ <b>原版音乐/音效状态：未完成、未验证</b>（已载入 0/${LOCAL_AUDIO_SLOTS.length} 核心槽、0 个本机音频；本工程不含任何暴雪版权资产，未载入槽位仅为占位提示音）。`;
+        stEl.innerHTML = `⚠ <b>原版音乐/音效状态：未完成、未验证</b>（已载入 0/${LOCAL_AUDIO_SLOTS.length} 核心槽、0 个本机音频；本工程不含任何暴雪版权资产，未载入槽位保持静音，allowSynthFallback=false，不使用合成音冒充）。`;
       } else {
         stEl.style.background = '#241e0e'; stEl.style.borderColor = '#d8a838'; stEl.style.color = '#ffe498';
         const cespNote = cespFiles > 0 ? `（含 ${cespFiles} 段社区 CESP 包音频，非暴雪授权原版）` : '（来源由用户本机自证）';
-        stEl.innerHTML = `⏳ <b>本地音频部分载入 · 仍未完成</b>：已覆盖 ${loadedCnt}/${LOCAL_AUDIO_SLOTS.length} 核心槽 · 共 ${totalFiles} 段${cespNote}；未载入的 BGM/战斗 SFX/语音仍为占位。`;
+        stEl.innerHTML = `⏳ <b>本地音频部分载入 · 仍未完成</b>：已覆盖 ${loadedCnt}/${LOCAL_AUDIO_SLOTS.length} 核心槽 · 共 ${totalFiles} 段${cespNote}；未载入的 BGM/战斗 SFX/UI/语音槽继续保持静音。`;
       }
     }
   }
@@ -10245,7 +10268,7 @@
     }
     return null;
   }
-  const UI_SFX_KEYS = new Set(['click', 'place', 'ready', 'order', 'error', 'alert']);
+  const UI_SFX_KEYS = new Set(['click', 'place', 'ready', 'order', 'error', 'alert', 'victory', 'defeat']);
   const WEAPON_SFX_KEYS = new Set(['rifle', 'flame', 'cannon', 'slash', 'acid', 'explode', 'stim', 'yamato', 'storm', 'nukeWarn', 'nukeBoom', 'siege', 'liftoff', 'burrow', 'warp', 'photon', 'laser', 'missile', 'scan', 'cloak', 'heal', 'matrix', 'irradiate', 'swarm', 'plague', 'consume', 'stasis']);
   function classifyAudioSlotCategory(slotKey) {
     const k = String(slotKey || '');
@@ -10312,7 +10335,9 @@
       ['order', /ui_order|order_confirm|(?<![a-z])order(?![a-z])/],
       ['error', /ui_error|tbuerr|pbuerr|zbuerr|(?<![a-z])error(?![a-z])|buzz/],
       ['alert', /ui_alert|transmission|(?<![a-z])alert(?![a-z])/],
-      ['ready', /ui_ready|tadrdy|(?<![a-z])ready(?![a-z])/]
+      ['ready', /ui_ready|tadrdy|(?<![a-z])ready(?![a-z])/],
+      ['victory', /ui_victory|(?<![a-z])victory(?![a-z])|tvictory|pvictory|zvictory/],
+      ['defeat', /ui_defeat|(?<![a-z])defeat(?![a-z])|tdefeat|pdefeat|zdefeat/]
     ];
     for (const [k, re] of nonVoiceRules) { if (re.test(n)) return k; }
     // 4. Unit voice patterns (e.g., tsc*, tma*, pze*, zdr*)
@@ -10452,7 +10477,8 @@
   if (_sbEl) _sbEl.addEventListener('input', () => { const v = Math.max(0, Math.min(100, Number(_sbEl.value) || 0)); SFX.setMixVolumes(v / 100, undefined); const lb = document.getElementById('val-bgm-vol'); if (lb) lb.textContent = v + '%'; });
   if (_ssEl) _ssEl.addEventListener('input', () => { const v = Math.max(0, Math.min(100, Number(_ssEl.value) || 0)); SFX.setMixVolumes(undefined, v / 100); const ls = document.getElementById('val-sfx-vol'); if (ls) ls.textContent = v + '%'; });
   document.getElementById('btn-assets-close')?.addEventListener('click', () => {
-    SFX.click();
+    SFX.stopPreviewAudio();
+    SFX.stopActiveBufferSources();
     if (typeof _spritePreviewTimer !== 'undefined' && _spritePreviewTimer) { clearInterval(_spritePreviewTimer); _spritePreviewTimer = null; }
     const ma = document.getElementById('modal-assets'); if (ma) ma.style.display = 'none';
     if (G.running) { G.paused = false; document.getElementById('overlay-screen').classList.add('hidden'); syncPauseBanner(); }
@@ -11109,7 +11135,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-362',
+      version: 'local-365',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11508,7 +11534,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-362',
+      version: 'local-365',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',

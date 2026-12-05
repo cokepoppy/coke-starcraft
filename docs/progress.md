@@ -456,3 +456,70 @@
 - `node --check src/game.js` passed. `node tests/run_all.js` passed 32/32 runs plus Node VM boot smoke on a clean extraction and the synchronized repository, both without audio variables and with the existing CESP archive.
 - Reproduced the new test failure on the unmodified local-361 baseline: HUD camera lock drifted to `591.168` for `top-bar-gap-passthrough`. Reviewed the source diff; it adds HUD overlay coverage, top-bar pointer-event fallback, and tooltip/drag reset on menu/modal transitions.
 - Gemini's edge/HUD checks are Node VM synthetic events. Real host Chrome, physical hover, and direct bottom-menu interaction remain **UNVERIFIED**.
+
+## local-363 (2026-12-05, based on `CokeStarCraft-main-local-362-codex-reviewed.zip`)
+- **Restorable Baseline**: `repo_backup_local362_codex_reviewed/` (exact copy of `CokeStarCraft-main-local-362-codex-reviewed.zip`, SHA-256 `551aef5c65023f0975a89e216ff5d3c8fc911eece14054a08d76f12e28994bba`, Codex commit `08f642b`, branch `codex/local350-audit`, 42 files, 0 forbidden media). All prior baselines (`baseline/v329.html`, `repo_0703f67/`, `repo_backup_edge1/`, `repo_backup_local331/`..`repo_backup_local361/`) preserved untouched.
+- **User-Owned Local Audio Import, Categorization, Preview & Stop Lifecycle Fixes (`src/game.js`, `index.html`)**:
+  - **Root Causes Reproduced Failing-First on Unmodified `local-362`**:
+    1. `LOCAL_AUDIO_SLOTS` listed only 49 slots, omitting 14 routed SFX/UI/endgame slots (`scan`, `cloak`, `heal`, `matrix`, `irradiate`, `swarm`, `plague`, `consume`, `stasis`, `order`, `error`, `alert`, `victory`, `defeat`), preventing manual single-slot import and UI preview for those slots.
+    2. `UI_SFX_KEYS` and `matchOriginalAudioSlot()` omitted `'victory'` and `'defeat'`, so `classifyAudioSlotCategory('victory')` returned `'unknown'` and `victory.wav` / `defeat.wav` failed to auto-map on batch import.
+    3. Closing `#modal-assets` via `#btn-assets-close` or `Esc` did not stop active `SFX.previewAudio` or active preview `AudioBufferSourceNode`s (`SFX.activeBufferSources`), leaking preview playback after closing the asset modal.
+    4. `renderAssetsModal()` empty-state status banner still referenced `"占位提示音"` instead of accurately stating silence (`allowSynthFallback=false`).
+  - **Fixes**:
+    - Expanded `LOCAL_AUDIO_SLOTS` from 49 to **63** slots (covering all 3 BGM, all 27 weapon/ability SFX, all 8 UI/endgame SFX, and all 25 unit voice pools) and updated `index.html` tab label (`63槽+多语音池`).
+    - Added `'victory'` and `'defeat'` to `UI_SFX_KEYS` and `matchOriginalAudioSlot()` (strictly after the `voice_*` guard so unit voices never cross-slot into `victory`/`defeat`).
+    - Wired `SFX.stopPreviewAudio(); SFX.stopActiveBufferSources();` into both `#btn-assets-close` and `Esc` closing `#modal-assets`.
+    - Updated `renderAssetsModal()` status copy to accurately reflect silent unloaded slots (`allowSynthFallback=false`).
+  - **New Regression Test**: `tests/test_local363_user_audio_import_lifecycle.js` covering 63-slot coverage, 4-category classification & filename mapping + anti-cross-slot isolation, batch import → IndexedDB persistence → deferred restore (0 `AudioContext` pre-gesture) → `unlock()`/`flushPendingAudioDecodes()`, missing-slot silence, and modal-close preview stop.
+- **Audio & Original Asset Boundary**:
+  - Zero MP3/WAV/OGG/GRP/SMK files bundled into Canvas HTML, source ZIP, or Git; IndexedDB untouched; `SFX.allowSynthFallback = false`.
+  - Original Blizzard Terran/Protoss/Zerg BGM, weapon/combat SFX, UI SFX, remaining unit voices, and `.grp`/`.smk` sprites/portraits remain missing (`verifiedOriginalAudioRecords = 0`, `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`). Community CESP voice pack (`CC-BY-NC-4.0`) was tested only within unit voice scope; unlicensed Marine/Stim mirror was NOT re-uploaded or bundled.
+- **Verification Scope (Strict Separation)**:
+  - **Node `vm` Unit-Test & Synthetic Harness (NOT real Chrome user gesture / NOT acoustic audibility / NOT physical hover)**: `node --check src/game.js` PASS; `tests/test_local363_user_audio_import_lifecycle.js` failed on unmodified `local-362` (`victory must classify as ui_sfx`) and PASS after fix; `node tests/run_all.js` passed all 33 exported test runs (`test_local363`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke BOTH without audio env vars AND with `CESP_ZIP_PATH` (`CC-BY-NC-4.0`), plus clean `/tmp` unzip execution; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
+  - **Real Host Chrome (`local-363`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome `isTrusted=true` user gestures, physical mouse hover `isTrusted=true && buttons=0`, DevTools console, and real acoustic audibility remain **UNVERIFIED**).
+  - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
+## local-364 (2026-12-05, based on `local-363`)
+- **Restorable Baseline**: `repo_backup_local363/` (exact copy of `local-363`, `CokeStarCraft-main-local-363.zip` SHA-256 `f5c57f5a75ef00f2ae5f1795c521e411488d98ddd1dd2399d3aef013128f51e9`, 43 files, 0 forbidden media). All prior baselines (`baseline/v329.html`, `repo_0703f67/`, `repo_backup_edge1/`, `repo_backup_local331/`..`repo_backup_local363/`) preserved untouched.
+- **Unit Walking / Shooting / Death Animation & Gameplay State Linkage Fixes (`src/game.js`)**:
+  - **Root Causes Reproduced Failing-First on Unmodified `local-363`** (using explicitly labeled `test_fixture_non_original` fixtures; 0 Blizzard sprites):
+    1. `fireWeapon()` triggered `startEntityAttackAnimation(attacker)` and emitted muzzle flash particles BEFORE checking Protoss Disruption Web (`G.dwebs`), causing ground units/buildings disabled inside Disruption Web to play shooting animations and muzzle flashes.
+    2. `updateSimulation()` and `resolveUnitAnimationState()` did not freeze animation clocks under Arbiter Stasis Field (`stasisTimer > 0`) or Ghost Lockdown (`lockdownTimer > 0`), allowing `recoil`/`attackAnimTime` and `idle`/`walk` frames to keep advancing while hard-CC'd.
+    3. Zerg Burrow / Unburrow toggles (`zergling`, `hydralisk`, `lurker`) did not clear `attackAnimActive`, `attackAnimTime`, `recoil`, or `movedThisTick`.
+    4. Suicide units (`scourge`, `infested`) set `attacker.hp = 0` directly in `fireWeapon()` without pushing a `G.deathAnims` entry, skipping death sprite playback on self-detonation.
+  - **Fixes**:
+    - Moved Disruption Web check in `fireWeapon()` ahead of `startEntityAttackAnimation(attacker)` and muzzle flash emission.
+    - Froze `recoil`/`attackAnimTime` updates in `updateSimulation()` and forced `moving = false`, `stride = 0`, and frozen `idle` frame in `resolveUnitAnimationState()` whenever `stasisTimer > 0 || lockdownTimer > 0`.
+    - Reset `attackAnimActive`, `attackAnimTime`, `recoil`, and `movedThisTick` on Burrow/Unburrow toggle.
+    - Pushed `G.deathAnims` (with `attacker._deadFx = true`) on suicide unit detonation in `fireWeapon()`.
+  - **New Regression Test**: `tests/test_local364_anim_gameplay_linkage.js` (strictly `test_fixture_non_original` fixtures; `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`).
+- **Audio & Original Asset Boundary**:
+  - Zero MP3/WAV/OGG/GRP/SMK files bundled into Canvas HTML, source ZIP, or Git; IndexedDB untouched; `SFX.allowSynthFallback = false`.
+  - Original Blizzard Terran/Protoss/Zerg BGM, weapon/combat SFX, UI SFX, remaining unit voices, and `.grp`/`.smk` sprites/portraits remain missing (`verifiedOriginalAudioRecords = 0`, `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`). Community CESP voice pack (`CC-BY-NC-4.0`) tested only within unit voice scope; unlicensed Marine/Stim mirror NOT re-uploaded or bundled.
+- **Verification Scope (Strict Separation)**:
+  - **Node `vm` Unit-Test & Synthetic Harness (NOT real Chrome / NOT acoustic audibility / NOT physical hover)**: `node --check src/game.js` PASS; `tests/test_local364_anim_gameplay_linkage.js` failed on unmodified `local-363` (`Unit inside Disruption Web must NOT start attackAnimActive`) and PASS after fix; `node tests/run_all.js` passed all 34 exported test runs (`test_local364`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke BOTH without audio env vars AND with `CESP_ZIP_PATH` (`CC-BY-NC-4.0`), plus clean `/tmp` unzip execution; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
+  - **Real Host Chrome (`local-364`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome `isTrusted=true` gestures, physical mouse hover `isTrusted=true && buttons=0`, DevTools console, visual rendering, and real acoustic audibility remain **UNVERIFIED**).
+  - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
+## local-365 (2026-12-05, based on `local-364` + Codex independent review)
+- **Restorable Baseline**: `repo_backup_local364/` (exact copy of `local-364`, `CokeStarCraft-main-local-364.zip` SHA-256 `05ba0fe2d0580a2604e4191538747a31694e76f375e4fcae28090b2149d40bf5`, 44 files, 0 forbidden media). Codex independently verified `local-364` (`node --check` + 34/34 tests + `BOOT_SMOKE` in both no-audio and CESP environments). All prior baselines (`baseline/v329.html`, `repo_0703f67/`, `repo_backup_edge1/`, `repo_backup_local331/`..`repo_backup_local364/`) preserved untouched.
+- **Fixes (`index.html`, `src/game.js`)**:
+  - **Codex Review Finding — Initial `#original-audio-status` HTML Copy (`index.html`)**: Replaced stale initial HTML (`0/49 核心槽` / `"未载入槽位仅为占位提示音"`) with honest initial silence copy (`0/63 核心槽` / `"未载入槽位保持静音，allowSynthFallback=false，不使用合成音冒充"`), matching runtime `renderAssetsModal()`.
+  - **Building Animation & Gameplay State Linkage (`src/game.js`)**:
+    - Updated `resolveBuildingAnimationState(e)` to freeze `idle` frame progression (`frameIdx = 0`) when a building is unpowered (`!isBuildingPowered(e)`), under construction (`e.underConstruction`), or in Stasis (`e.stasisTimer > 0`), and suppress `attackPlaying` when unpowered or under construction.
+    - Updated Terran `bunker` firing in `updateBuilding()` to orient `b.angle`, `b.turretAngle`, and `b.renderAngle` toward the target so directional `attack` sprite sheets face the enemy.
+  - **New Regression Test**: `tests/test_local365_html_copy_and_building_anim.js` (failing-first on unmodified `local-364` → PASS on `local-365`; strictly `test_fixture_non_original` fixtures; `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`).
+- **Audio & Original Asset Boundary**:
+  - Zero MP3/WAV/OGG/GRP/SMK files bundled into Canvas HTML, source ZIP, or Git; IndexedDB untouched; `SFX.allowSynthFallback = false`.
+  - Original Blizzard Terran/Protoss/Zerg BGM, weapon/combat SFX, UI SFX, remaining unit voices, and `.grp`/`.smk` sprites/portraits remain missing (`verifiedOriginalAudioRecords = 0`, `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`). Community CESP voice pack (`CC-BY-NC-4.0`) tested only within unit voice scope; unlicensed Marine/Stim mirror NOT re-uploaded or bundled.
+- **Verification Scope (Strict Separation)**:
+  - **Node `vm` Unit-Test & Synthetic Harness (NOT real Chrome / NOT acoustic audibility / NOT physical hover)**: `node --check src/game.js` PASS; `tests/test_local365_html_copy_and_building_anim.js` failed on unmodified `local-364` (`Initial index.html #original-audio-status must NOT claim 占位提示音`) and PASS after fix; `node tests/run_all.js` passed all 35 exported test runs (`test_local365`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke BOTH without audio env vars AND with `CESP_ZIP_PATH` (`CC-BY-NC-4.0`), plus clean `/tmp` unzip execution; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
+  - **Real Host Chrome (`local-365`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome `isTrusted=true` gestures, physical mouse hover `isTrusted=true && buttons=0`, DevTools console, visual rendering, and real speaker output remain **UNVERIFIED**).
+  - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
+## Codex Independent Verification (local-365, 2026-12-06)
+- Downloaded ZIP SHA-256 matched 0cbd9fea8192d5c8bc6250e902d34bbc633677aa5998eb14f093e35ced3d0e34; 45 entries, ZIP CRC passed, no audio or original game media binaries.
+- Reproduced the new static-copy test failure against the unmodified local-364 extraction: the initial #original-audio-status still claimed 占位提示音 and showed 0/49.
+- On the clean local-365 extraction, node --check src/game.js passed; node tests/run_all.js passed 35/35 exported runs plus BOOT_SMOKE=PASS, both without audio variables and with the existing CC-BY-NC-4.0 CESP archive.
+- Reviewed the local-364 to local-365 source diff and regression test: the initial banner now matches the silent runtime state, and the test uses only test_fixture_non_original fixtures for building animation/state checks.
+- Real host Chrome interaction, physical hover, DevTools console, and audible output remain UNVERIFIED. No original audio was uploaded or bundled.
