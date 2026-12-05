@@ -27,3 +27,5 @@
 | 原版逐帧 `.grp` 精灵与 `.smk` 动态肖像 | 未载入 | 需用户本机合法来源 | **缺失 / 未完成** |
 
 - **版权核查记录（2026-12-05，`local-341`）**：经核对暴雪官方版权声明（`https://www.blizzard.com/legal/5515ca11-1c96-42a0-b853-e7876a0d19bf/copyright-notices`）与法律 FAQ（`https://www.blizzard.com/legal/28d5ebbf-c245-4408-8ba9-043dd5f056bf/faq-prawny`），《星际争霸：母巢之战》（©1998 Blizzard Entertainment, Inc. All rights reserved）原版 BGM、战斗/UI 音效、41 兵种语音、`.grp` 精灵及 `.smk` 肖像均为暴雪专有版权资产，未以可再分发开源许可发布。本项目绝不下载、捆绑或再分发未经授权的游戏文件，也不以社区 CESP 语音、合成音或测试夹具冒充原版；仅提供本地导入、防串槽分类、试听与 SHA-256 审计管线，待用户在自己本机导入合法自持原版副本。
+
+- **机枪兵语音测试包核查记录（2026-12-05，`local-345`，未打包进仓库/Canvas/ZIP）**：已核对用户本机测试附件 `StarCraft-Marine-Audio-for-Gemini-local345.zip`（SHA-256 `1bb916cc660752572faf61d1fa54d32126a23eef60cbdc06a8db981bba54af4d`），含 18 段 MP3 与 `manifest.json`（来源镜像 `https://open2world.tistory.com/46`；18/18 SHA-256 与清单逐字节一致：`voice_marine_pissed` ×7、`voice_marine_ready` ×1、`voice_marine_what` ×4、`voice_marine_yes` ×4、`stim` ×2；其中 `TMaPss05.mp3` 与 `TMaRdy00.mp3` 镜像哈希相同 `3868567423fa8919...`）。清单明确声明音频归 Blizzard 所有且**未授予再分发许可**，仅限用户本机个人非商业测试，**绝不内嵌至 Canvas HTML、源码 ZIP 或 Git**；在导入审计中保持 `provenanceStatus: 'unverified_local'` 与 `verifiedOriginalAudioRecords: 0`。

@@ -154,14 +154,23 @@
       if (!slotKey || !file) return false;
       if ((sourceType === 'user_local_cesp_manifest' || sourceType === 'user_local_cesp_folder') && !String(slotKey).startsWith('voice_')) return false;
       this.unlock();
+      this.lastDecodeError = null;
+      this._lastLoadedBlob = null;
       let ab = null;
       let digest = 'unhashed';
       try {
         if (file.arrayBuffer) {
           ab = await file.arrayBuffer();
-          digest = await this.computeDigest(ab);
+        } else if (file instanceof ArrayBuffer) {
+          ab = file;
         }
-      } catch (_) {}
+        if (ab) {
+          digest = await this.computeDigest(ab);
+          try { const _b = new Blob([ab], { type: file.type || 'audio/mpeg' }); this._lastLoadedBlob = (_b && typeof _b.arrayBuffer === 'function') ? _b : file; } catch (_) { this._lastLoadedBlob = file; }
+        }
+      } catch (readErr) {
+        this.lastDecodeError = 'file_read_error:' + (readErr && readErr.message ? readErr.message : String(readErr));
+      }
       const relPath = String((extraMeta && extraMeta.relPath) || file.webkitRelativePath || file._relPath || file.name || '').replace(/\\/g, '/');
       const _cleanMeta = (v) => { const s = String(v || '').trim(); return s ? s : '未核验'; };
       const _uiMeta = (typeof readUserProvenanceInputs === 'function') ? readUserProvenanceInputs() : {};
@@ -170,9 +179,10 @@
       const _lic = _cleanMeta((extraMeta && extraMeta.manifestLicense) || _uiMeta.manifestLicense);
       const _auth = _cleanMeta((extraMeta && extraMeta.manifestAuthor) || _uiMeta.manifestAuthor);
       const _isCespSrc = (sourceType === 'user_local_cesp_manifest' || sourceType === 'user_local_cesp_folder');
+      const _hasNoLicense = (_lic === '未核验' || /无再分发许可|no license/i.test(_lic));
       const _provStatus = sourceType === 'test_fixture_non_original'
         ? 'test_fixture_non_original'
-        : (_isCespSrc ? 'community_cc_by_nc_non_blizzard' : ((_srcUrl !== '未核验' && _rights !== '未核验' && _lic !== '未核验') ? 'user_declared_unverified' : 'unverified_local'));
+        : (_isCespSrc ? 'community_cc_by_nc_non_blizzard' : ((_srcUrl !== '未核验' && _rights !== '未核验' && !_hasNoLicense) ? 'user_declared_unverified' : 'unverified_local'));
       const prov = {
         slot: slotKey,
         kind: slotKey.startsWith('bgm_') ? 'bgm' : (slotKey.startsWith('voice_') ? 'voice' : 'sfx'),
@@ -207,7 +217,10 @@
         this.syncCustomBgm(cnt === 1);
         return true;
       }
-      if (!this.ctx || !ab) return false;
+      if (!this.ctx || !ab) {
+        if (!this.lastDecodeError) this.lastDecodeError = !this.ctx ? 'no_audio_context' : 'empty_array_buffer';
+        return false;
+      }
       try {
         const buf = await this.ctx.decodeAudioData(ab.slice(0));
         this.customBuffers[slotKey] = buf;
@@ -218,10 +231,14 @@
         this.customProvenance[slotKey] = prov;
         this.customProvenanceList[provKey] = prov;
         return true;
-      } catch (_) { return false; }
+      } catch (decErr) {
+        this.lastDecodeError = 'decode_error:' + (decErr && decErr.message ? decErr.message : String(decErr));
+        return false;
+      }
     },
     allowSynthFallback: false,
     previewAudio: null,
+    activeVoiceSource: null,
     previewBgmSlot(slotKey) {
       this.unlock();
       if (this.previewAudio) { try { this.previewAudio.pause(); } catch (_) {} this.previewAudio = null; }
@@ -320,9 +337,18 @@
       }
       if (!buf) return false;
       try {
+        if (String(key).startsWith('voice_') && this.activeVoiceSource) {
+          try { this.activeVoiceSource.stop(); } catch (_) {}
+          this.activeVoiceSource = null;
+        }
         const s = this.ctx.createBufferSource(); s.buffer = buf;
         const g = this.ctx.createGain(); g.gain.value = Math.max(0.001, vol * mv * sv);
-        s.connect(g); g.connect(this.ctx.destination); s.start(); return true;
+        s.connect(g); g.connect(this.ctx.destination);
+        if (String(key).startsWith('voice_')) {
+          this.activeVoiceSource = s;
+          s.onended = () => { if (this.activeVoiceSource === s) this.activeVoiceSource = null; };
+        }
+        s.start(); return true;
       } catch (_) { return false; }
     },
     playUnitVoice(unitType, category = 'what', vol = 0.85) {
@@ -331,6 +357,12 @@
       const sub = category ? (base + '_' + category) : base;
       if (this.playCustom(sub, vol)) { this._record(sub, 900, true); return true; }
       if (this.playCustom(base, vol)) { this._record(base, 900, true); return true; }
+      if (category === 'what') {
+        for (const alt of ['ready', 'yes', 'pissed']) {
+          const kAlt = base + '_' + alt;
+          if (this.playCustom(kAlt, vol)) { this._record(kAlt, 900, true); return true; }
+        }
+      }
       if (unitType === 'ghost') {
         const kSub = category ? ('voice_community_kerrigan_' + category) : 'voice_community_kerrigan';
         if (this.playCustom(kSub, vol)) { this._record(kSub, 900, true); return true; }
@@ -2559,7 +2591,27 @@
           e.cargo = [];
         }
         if (e.type === 'refinery') { const g = G.resources.find(r => r.refineryId === e.id); if (g) g.refineryId = null; }
-        if (G.activeResearch && G.activeResearch.bldId === e.id) { G.activeResearch = null; addAlert('⚠ 研发建筑已被摧毁，科技研发中断！', 'warn'); }
+        if (e.team === TEAM_PLAYER && e.def.isBuilding && e.queue && e.queue.length > 0) {
+          let refM = 0, refG = 0;
+          for (const qi of e.queue) {
+            const qd = DEFS[typeof qi === "string" ? qi : (qi && (qi.unitType || qi.type))];
+            if (qd) { refM += (qd.minCost || 0); refG += (qd.gasCost || 0); }
+          }
+          e.queue = [];
+          if (refM > 0 || refG > 0) {
+            G.minerals += refM; G.gas += refG;
+            addAlert(`💥 ${e.def.cn} 被摧毁，全额退还队列资源 ${refM}矿${refG ? '/' + refG + '气' : ''}`, 'warn');
+          }
+          updateSupply(); updateTopHud();
+        }
+        if (G.activeResearch && G.activeResearch.bldId === e.id) {
+          const r = G.activeResearch;
+          const rM = Math.floor((r.costM || 0) * 0.75), rG = Math.floor((r.costG || 0) * 0.75);
+          G.minerals += rM; G.gas += rG;
+          G.activeResearch = null;
+          updateTopHud();
+          addAlert(`⚠ 研发建筑已被摧毁，科技研发中断（按原作规则退还 75%：${rM}矿${rG ? '/' + rG + '气' : ''}）！`, 'warn');
+        }
         for (let k = 1; k <= 9; k++) if (G.controlGroups[k] && G.controlGroups[k].includes(e.id)) G.controlGroups[k] = G.controlGroups[k].filter(id => id !== e.id);
         G.entities.splice(i, 1);
       }
@@ -7496,7 +7548,7 @@
         slots[8] = {
           iconKind: 'move', label: '起飞', key: 'KeyL', keyText: 'L',
           tip: '建筑起飞 (Lift Off)：点燃引擎升空转移阵地或跨越悬崖开分矿！',
-          fn: () => { if (primary.hp <= 0 || primary.stasisTimer > 0) { SFX.error(); return; } const hadAddon = primary.addon ? ADDON_DEFS[primary.addon.id]?.cn : null; primary.addon = null; primary.lifted = true; primary.isFly = true; primary.state = 'idle'; SFX.liftoff(); addAlert(hadAddon ? `🔌 ${primary.def.cn} 脱离 ${hadAddon} 附件并点火起飞！(Lift Off)` : `${primary.def.cn} 引擎点火起飞！(Lift Off)`, 'info'); refreshHud(); }
+          fn: () => { if (primary.hp <= 0 || primary.stasisTimer > 0 || primary.underConstruction || (primary.queue && primary.queue.length > 0) || (primary.addon && !primary.addon.done) || (G.activeResearch && G.activeResearch.bldId === primary.id)) { SFX.error(); addAlert('⚠ 建筑生产/研发/建造中无法起飞！', 'warn'); return; } const hadAddon = primary.addon ? ADDON_DEFS[primary.addon.id]?.cn : null; primary.addon = null; primary.lifted = true; primary.isFly = true; primary.state = 'idle'; SFX.liftoff(); addAlert(hadAddon ? `🔌 ${primary.def.cn} 脱离 ${hadAddon} 附件并点火起飞！(Lift Off)` : `${primary.def.cn} 引擎点火起飞！(Lift Off)`, 'info'); updateTopHud(); refreshHud(); }
         };
       }
       if (primary.queue.length > 0) {
@@ -7667,9 +7719,11 @@
       };
     }
     if (activeSub.some(u => u.type === 'vulture')) {
-      const vul = activeSub.find(u => u.type === 'vulture');
+      const vuls = activeSub.filter(u => u.type === 'vulture');
+      const totalMines = vuls.reduce((s, u) => s + (u.minesLeft || 0), 0);
+      const canPlant = vuls.some(u => (u.minesLeft || 0) > 0 && !(u.stasisTimer > 0) && !(u.lockdownTimer > 0));
       slots[6] = {
-        iconKind: 'attack', label: `蜘蛛雷(${vul.minesLeft})`, key: 'KeyI', keyText: 'I', disabled: vul.minesLeft <= 0,
+        iconKind: 'attack', label: `蜘蛛雷(${totalMines})`, key: 'KeyI', keyText: 'I', disabled: !canPlant,
         tip: '埋设蜘蛛雷 (Spider Mine)：敌方地面单位靠近时自动钻出追击并造成 110 范围爆炸伤害！',
         fn: () => {
           const v = activeSub.find(u => u.type === 'vulture' && u.minesLeft > 0 && !(u.stasisTimer > 0) && !(u.lockdownTimer > 0));
@@ -8039,9 +8093,12 @@
     }
 
     if (activeSub.some(u => u.type === 'tank')) {
-      const anySieged = activeSub.some(u => u.type === 'tank' && u.sieged);
+      const tanks = activeSub.filter(u => u.type === 'tank');
+      const anySieged = tanks.some(u => u.sieged);
+      const readyTanks = tanks.filter(u => u.siegeTrans <= 0 && !(u.stasisTimer > 0) && !(u.lockdownTimer > 0));
+      const anyTrans = tanks.some(u => u.siegeTrans > 0);
       slots[7] = {
-        iconKind: 'siege', label: anySieged ? '机动' : '架设', key: 'KeyO', keyText: 'O', active: anySieged,
+        iconKind: 'siege', label: (readyTanks.length === 0 && anyTrans) ? '变形中' : (anySieged ? '机动' : '架设'), key: 'KeyO', keyText: 'O', active: anySieged, disabled: readyTanks.length === 0,
         tip: '切换攻城模式：固定机身，射程大幅提升并造成 70 点范围溅射伤害',
         fn: () => toggleSiegeMode(selList)
       };
@@ -8096,7 +8153,7 @@
     if (!r) return;
     if (r.bldId) {
       const rb = getEntity(r.bldId);
-      if (!rb || rb.hp <= 0) { G.activeResearch = null; return; }
+      if (!rb || rb.hp <= 0) { const rM = Math.floor((r.costM || 0) * 0.75), rG = Math.floor((r.costG || 0) * 0.75); G.minerals += rM; G.gas += rG; G.activeResearch = null; updateTopHud(); addAlert(`⚠ 研发建筑已被摧毁，科技研发中断（按原作规则退还 75%：${rM}矿${rG ? "/" + rG + "气" : ""}）！`, "warn"); return; }
       if (rb.lifted || rb.stasisTimer > 0 || !isBuildingPowered(rb)) return;
     }
     const speedMult = (G.cheats.fast ? 5 : 1) * (G.chronoTimer > 0 && G.race === 'protoss' ? 2.2 : 1);
@@ -8335,12 +8392,13 @@
   }
 
   function isOnFriendlyCreep(gx, gy, team = TEAM_PLAYER) {
-    return G.entities.some(b => b.team === team && b.hp > 0 && !b.underConstruction && b.def.creep && dist(gx, gy, b.x, b.y) <= b.def.creep);
+    return G.entities.some(b => b.team === team && b.hp > 0 && !b.underConstruction && typeof b.def.creep === 'number' && b.def.creep > 0 && dist(gx, gy, b.x, b.y) <= b.def.creep);
   }
   function canPlaceBuilding(bType, gx, gy) {
     const d = DEFS[bType];
     if (gx - d.w / 2 < 24 || gx + d.w / 2 > MAP_W - 24 || gy - d.h / 2 < 24 || gy + d.h / 2 > MAP_H - 24) return false;
     if (isCliffBlocked(gx, gy)) return false;
+    if (['gateway', 'cannon', 'battery', 'robotics', 'stargate'].includes(bType) && !G.entities.some(py => py.team === TEAM_PLAYER && py.type === 'pylon' && !py.underConstruction && py.hp > 0 && dist(gx, gy, py.x, py.y) <= 215)) return false;
     if (['pool', 'hydraden', 'sunken', 'spore'].includes(bType) && !isOnFriendlyCreep(gx, gy, TEAM_PLAYER)) return false;
     if (d.onGeyser) return !!G.resources.find(r => r.kind === 'geyser' && !r.refineryId && dist(gx, gy, r.x, r.y) < 55);
     for (const e of G.entities) if (e.def.isBuilding && !e.lifted && e.hp > 0 && dist(gx, gy, e.x, e.y) < e.def.r + d.r + 8) return false;
@@ -8357,8 +8415,9 @@
     }
     if (!canPlaceBuilding(bType, gx, gy)) {
       SFX.error();
+      const pylonBlock = ['gateway', 'cannon', 'battery', 'robotics', 'stargate'].includes(bType) && !G.entities.some(py => py.team === TEAM_PLAYER && py.type === 'pylon' && !py.underConstruction && py.hp > 0 && dist(gx, gy, py.x, py.y) <= 215);
       const creepBlock = ['pool', 'hydraden', 'sunken', 'spore'].includes(bType) && !isOnFriendlyCreep(gx, gy, TEAM_PLAYER);
-      addAlert(d.onGeyser ? '精炼厂必须建在瓦斯泉眼上！' : creepBlock ? '异虫建筑必须建造在菌毯 (Creep) 上！' : '此处无法建造！', 'warn');
+      addAlert(d.onGeyser ? '精炼厂必须建在瓦斯泉眼上！' : pylonBlock ? '星灵建筑必须折跃在水晶塔灵能场内！' : creepBlock ? '异虫建筑必须建造在菌毯 (Creep) 上！' : '此处无法建造！', 'warn');
       return;
     }
     if (G.minerals < d.minCost || G.gas < d.gasCost) { SFX.error(); cancelModes(); return; }
@@ -8393,10 +8452,11 @@
     const tanks = selList.filter(u => u.type === 'tank' && u.siegeTrans <= 0 && !(u.stasisTimer > 0) && !(u.lockdownTimer > 0));
     if (tanks.length === 0) return;
     const nextState = !tanks[0].sieged;
-    tanks.forEach(t => { if (t.sieged !== nextState) { t.sieged = nextState; t.siegeTrans = 0.85; t.state = 'idle'; t.waypoints = []; t.targetId = null; } });
+    tanks.forEach(t => { if (t.sieged !== nextState) { t.sieged = nextState; t.siegeTrans = 0.85; t.state = 'idle'; t.waypoints = []; t.targetId = null; t.attackAnimActive = false; t.attackAnimTime = 0; } });
+    G.cmdMode = 'normal';
     SFX.siege(); G.portraitTalk = 0.7;
     addAlert(nextState ? '攻城坦克已架设！(Siege Mode)' : '攻城坦克切换为机动模式', 'info');
-    refreshHud();
+    refreshHud(); renderPortrait();
   }
 
   function scatterSelectedUnits() {
@@ -9990,7 +10050,7 @@
     const nonVoiceRules = [
       ['rifle', /rifle|gauss|tmafir/], ['flame', /flame|perdition|tfbfir/], ['cannon', /cannon|siege_fire|ttafir/],
       ['slash', /slash|psiblade|pzeatt/], ['acid', /acid|spine|zhyatt/], ['explode', /explode|explo|boom/],
-      ['stim', /stim|tmastr/], ['yamato', /yamato|tbayam/], ['storm', /psistorm|phtsto|storm/],
+      ['stim', /stim|tmastr|tmasti/], ['yamato', /yamato|tbayam/], ['storm', /psistorm|phtsto|storm/],
       ['nukeWarn', /nukewarn|nuclear.*launch|tadupd07/], ['nukeBoom', /nukeboom|nukehit|tnsnuk/],
       ['siege', /siegemode|ttatra/], ['liftoff', /liftoff|tblift/], ['burrow', /burrow|zbur/],
       ['warp', /warpin|pwarp/], ['photon', /photon|pphfir/], ['laser', /laser|twrfir/], ['missile', /missile|tgofir/],
@@ -10033,15 +10093,24 @@
     const license = jsonObj.license ? String(jsonObj.license) : null;
     const authorRaw = jsonObj.author;
     const author = typeof authorRaw === 'string' ? authorRaw : (authorRaw && (authorRaw.name || authorRaw.github) ? String(authorRaw.name || authorRaw.github) : null);
-    const sourceUrl = (jsonObj.sourceUrl || jsonObj.source_url || jsonObj.homepage || jsonObj.repository) ? String(jsonObj.sourceUrl || jsonObj.source_url || jsonObj.homepage || jsonObj.repository) : null;
-    const rightsHolder = (jsonObj.rightsHolder || jsonObj.rights_holder || jsonObj.copyright || author) ? String(jsonObj.rightsHolder || jsonObj.rights_holder || jsonObj.copyright || author) : null;
+    const sourceUrl = (jsonObj.sourceUrl || jsonObj.source_url || jsonObj.sourcePage || jsonObj.homepage || jsonObj.repository) ? String(jsonObj.sourceUrl || jsonObj.source_url || jsonObj.sourcePage || jsonObj.homepage || jsonObj.repository) : null;
+    const rightsNote = jsonObj.rightsNote ? String(jsonObj.rightsNote) : null;
+    const inferredRights = (rightsNote && /blizzard/i.test(rightsNote)) ? 'Blizzard Entertainment (未核验许可)' : null;
+    const rightsHolder = (jsonObj.rightsHolder || jsonObj.rights_holder || jsonObj.copyright || inferredRights || author) ? String(jsonObj.rightsHolder || jsonObj.rights_holder || jsonObj.copyright || inferredRights || author) : null;
     const packName = String(jsonObj.name || jsonObj.id || (normDir ? normDir.split('/').pop() : '') || '').toLowerCase();
-    const addEntry = (rawPath, slot, sourceType) => {
+    const addEntry = (rawPath, slot, sourceType, itemOverride = null) => {
       if (!rawPath || !slot) return;
       if (sourceType === 'user_local_cesp_manifest' && !String(slot).startsWith('voice_')) return;
       const clean = String(rawPath).toLowerCase().replace(/\\/g, '/').replace(/^\.\//, '');
       const base = clean.split('/').pop();
-      const rec = { slot, sourceType, sourceUrl, rightsHolder, manifestLicense: license, manifestAuthor: author, packName: packName || null };
+      const rec = {
+        slot, sourceType,
+        sourceUrl: (itemOverride && itemOverride.sourceUrl) || sourceUrl,
+        rightsHolder: (itemOverride && itemOverride.rightsHolder) || rightsHolder,
+        manifestLicense: (itemOverride && itemOverride.manifestLicense) || license || (rightsNote && /no license/i.test(rightsNote) ? '未核验（无再分发许可）' : null),
+        manifestAuthor: (itemOverride && itemOverride.manifestAuthor) || author,
+        packName: packName || null
+      };
       const addMapped = (table, key, keepFirstPack = false) => {
         if (!key) return;
         const list = Array.isArray(table[key]) ? table[key] : (table[key] ? [table[key]] : []);
@@ -10056,6 +10125,19 @@
     if (jsonObj.slots && typeof jsonObj.slots === 'object') {
       Object.entries(jsonObj.slots).forEach(([slot, fname]) => {
         if (typeof fname === 'string') addEntry(fname, slot, 'user_local_audio_manifest');
+      });
+    }
+    if (Array.isArray(jsonObj.files)) {
+      jsonObj.files.forEach(item => {
+        if (!item || !item.filename || !item.slot) return;
+        const slotStr = String(item.slot);
+        // Never allow unit-voice manifest files to map into BGM or unrelated weapon/UI SFX
+        if (slotStr.startsWith('bgm_')) return;
+        addEntry(item.filename, slotStr, 'user_local_audio_manifest', {
+          sourceUrl: item.sourceUrl || item.source_url || sourceUrl,
+          rightsHolder: item.rightsHolder || rightsHolder,
+          manifestLicense: item.license || license || (rightsNote && /no license/i.test(rightsNote) ? '未核验（无再分发许可）' : null)
+        });
       });
     }
     const cleanPack = packName.replace(/^sc_/, '').replace(/[^a-z0-9_]/g, '_');
@@ -10096,15 +10178,16 @@
     if (ss && vs) { ss.value = String(Math.round((SFX.sfxVol ?? 0.90) * 100)); vs.textContent = ss.value + '%'; }
     document.getElementById('overlay-screen').classList.remove('hidden');
     const pb = document.getElementById('pause-banner'); if (pb) pb.style.display = 'none';
-    renderAssetsModal();
+    renderAssetsModal(); renderSpriteAssetList(); renderAssetAuditPanel();
   }
   document.getElementById('btn-menu-assets')?.addEventListener('click', openAssetsModal);
   SFX.loadMixVolumes();
   const _batchAudioEl = document.getElementById('input-batch-audio');
   if (_batchAudioEl) _batchAudioEl.addEventListener('change', async () => {
-    const res = await importLocalAssetBatch(_batchAudioEl.files);
+    const picked = Array.from(_batchAudioEl.files || []);
     _batchAudioEl.value = '';
-    addAlert(`📂 本机音频导入：成功 ${res.audioOk} · 跳过 ${res.skipped}（纯本机内存）`, res.audioOk > 0 ? 'info' : 'warn');
+    const res = await importLocalAssetBatch(picked);
+    addAlert(`📂 本机音频导入：成功 ${res.audioOk} · 跳过 ${res.skipped}（已同步至本机 IndexedDB 与审计面板）`, res.audioOk > 0 ? 'info' : 'warn');
   });
   const _sbEl = document.getElementById('slider-bgm-vol'), _ssEl = document.getElementById('slider-sfx-vol');
   if (_sbEl) _sbEl.addEventListener('input', () => { const v = Math.max(0, Math.min(100, Number(_sbEl.value) || 0)); SFX.setMixVolumes(v / 100, undefined); const lb = document.getElementById('val-bgm-vol'); if (lb) lb.textContent = v + '%'; });
@@ -10265,6 +10348,8 @@
         if (await loadLocalPortraitFile(r.slot, fakeFile, r.animState || 'default', true)) restored++;
       } else if (r.kind === 'sprite' && r.slot) {
         if (await loadLocalSpriteFile(r.slot, fakeFile, r.animState || 'default', Object.assign({}, r.opts || {}, { skipDbSave: true, sourceType: r.sourceType || 'user_local_idb_cache' }))) restored++;
+      } else if (r.kind === 'sprite_mask' && r.slot) {
+        if (await loadLocalSpriteMaskFile(r.slot, fakeFile, r.animState || 'default', { skipDbSave: true, sourceType: r.sourceType || 'user_local_idb_cache' })) restored++;
       }
     }
     if (restored > 0) { renderAssetsModal(); renderSpriteAssetList(); renderAssetAuditPanel(); }
@@ -10385,28 +10470,45 @@
       return cvs;
     } catch (_) { return null; }
   }
-  async function loadLocalSpriteMaskFile(unitKey, file, animState = 'default') {
+  async function loadLocalSpriteMaskFile(unitKey, file, animState = 'default', opts = null) {
     if (!unitKey || !file) return false;
     const stKey = SPRITE_ANIM_STATES.includes(animState) ? animState : 'default';
     const urlKey = `${unitKey}:${stKey}:mask`;
     if (LOCAL_SPRITE_URLS[urlKey]) { try { URL.revokeObjectURL(LOCAL_SPRITE_URLS[urlKey]); } catch (_) {} }
-    let digest = 'unhashed', sizeBytes = Number(file.size || 0) || 0;
-    try { if (file.arrayBuffer) { const ab = await file.arrayBuffer(); sizeBytes = ab.byteLength || sizeBytes; digest = await SFX.computeDigest(ab); } } catch (_) {}
-    const url = URL.createObjectURL(file);
+    let digest = 'unhashed', sizeBytes = Number(file.size || 0) || 0, persistBlob = file;
+    try {
+      if (file.arrayBuffer) {
+        const ab = await file.arrayBuffer();
+        sizeBytes = ab.byteLength || sizeBytes;
+        digest = await SFX.computeDigest(ab);
+        try { const _b = new Blob([ab], { type: file.type || 'image/png' }); persistBlob = (_b && typeof _b.arrayBuffer === 'function') ? _b : file; } catch (_) {}
+      }
+    } catch (_) {}
+    const url = URL.createObjectURL(persistBlob);
     LOCAL_SPRITE_URLS[urlKey] = url;
-    const img = new Image();
-    img.onload = () => {
-      if (!ART_SHEET[unitKey] || ART_SHEET[unitKey].img) ART_SHEET[unitKey] = {};
-      if (!ART_SHEET[unitKey][stKey]) ART_SHEET[unitKey][stKey] = { img: null, frames: 1, rows: 1, fw: img.naturalWidth || 48, fh: img.naturalHeight || 48, scale: 1, fps: 12, offsetX: 0, offsetY: 0 };
-      ART_SHEET[unitKey][stKey].maskImg = img;
-      LOCAL_SPRITE_PROVENANCE[urlKey] = {
-        slot: unitKey, kind: 'sprite_mask', animState: stKey, filename: file.name || 'mask.png',
-        sizeBytes, digest, sourceType: 'user_local_file', importedAt: new Date().toISOString(), verifiedInHostChrome: false
+    const srcType = (opts && opts.sourceType) ? opts.sourceType : 'user_local_file';
+    const ok = await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        if (!ART_SHEET[unitKey] || ART_SHEET[unitKey].img) ART_SHEET[unitKey] = {};
+        if (!ART_SHEET[unitKey][stKey]) ART_SHEET[unitKey][stKey] = { img: null, frames: 1, rows: 1, fw: img.naturalWidth || 48, fh: img.naturalHeight || 48, scale: 1, fps: 12, offsetX: 0, offsetY: 0 };
+        ART_SHEET[unitKey][stKey].maskImg = img;
+        LOCAL_SPRITE_PROVENANCE[urlKey] = {
+          slot: unitKey, kind: 'sprite_mask', animState: stKey, filename: file.name || 'mask.png',
+          sizeBytes, digest, sourceType: srcType, isTestFixture: srcType === 'test_fixture_non_original',
+          importedAt: new Date().toISOString(), verifiedInHostChrome: false
+        };
+        renderSpriteAssetList();
+        renderAssetAuditPanel();
+        resolve(true);
       };
-      renderAssetAuditPanel();
-    };
-    img.src = url;
-    return true;
+      img.onerror = () => resolve(false);
+      img.src = url;
+    });
+    if (ok && !(opts && opts.skipDbSave) && LOCAL_ASSET_DB.enabled) {
+      await LOCAL_ASSET_DB.put({ id: `sprite_mask::${urlKey}`, kind: 'sprite_mask', slot: unitKey, animState: stKey, filename: file.name || 'mask.png', sourceType: srcType, blob: persistBlob });
+    }
+    return ok;
   }
   let LAST_IMPORT_SKIPPED = [];
   function readUserProvenanceInputs() {
@@ -10433,9 +10535,10 @@
     };
     for (const f of files) {
       const rel = String(f.webkitRelativePath || f._relPath || f.name || '').replace(/\\/g, '/');
-      if (/\.json$/i.test(f.name || '') && f.text) {
+      if (/\.json$/i.test(f.name || '')) {
         try {
-          const j = JSON.parse(await f.text());
+          const rawTxt = f.text ? await f.text() : (f.arrayBuffer ? new TextDecoder('utf-8').decode(await f.arrayBuffer()) : '');
+          const j = JSON.parse(String(rawTxt || '').replace(/^\uFEFF/, ''));
           const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
           const parsed = parseCespOrAudioManifest(j, dir);
           mergeAudioMap(audioByPath, parsed.byPath);
@@ -10447,7 +10550,7 @@
             mergeAudioMap(audioByBase, p2.byBase);
           }
           const entries = (j && Array.isArray(j.sprites)) ? j.sprites : (Array.isArray(j) ? j : []);
-          entries.forEach(it => { if (it && it.file && it.unit) spriteManifest[String(it.file).toLowerCase().split(/[\\/]/).pop()] = it; });
+          entries.forEach(it => { if (it && it.file && it.unit) spriteManifest[String(it.file).toLowerCase().split(/[\\/]/).pop()] = Object.assign({ sourceType: (j && j.sourceType) || 'user_local_sprite_manifest' }, it); });
         } catch (_) {}
       }
     }
@@ -10468,14 +10571,14 @@
         const matched = mf ? { unit: mf.unit, state: mf.state || 'default', isMask: !!mf.isMask } : matchOriginalSpriteSlot(fn);
         if (!matched) { skipped++; LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'unmatched_sprite_name' }); continue; }
         if (matched.isMask) {
-          if (await loadLocalSpriteMaskFile(matched.unit, f, matched.state)) maskOk++;
+          if (await loadLocalSpriteMaskFile(matched.unit, f, matched.state, mf ? { sourceType: mf.sourceType } : null)) maskOk++;
           else { skipped++; LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'mask_load_failed' }); }
         } else {
-          const ok = await loadLocalSpriteFile(matched.unit, f, matched.state, mf ? { frames: mf.frames, directions: mf.directions, fps: mf.fps, scale: mf.scale, offsetX: mf.offsetX, offsetY: mf.offsetY, sourceType: 'user_local_sprite_manifest' } : null);
+          const ok = await loadLocalSpriteFile(matched.unit, f, matched.state, mf ? { frames: mf.frames, directions: mf.directions, fps: mf.fps, scale: mf.scale, offsetX: mf.offsetX, offsetY: mf.offsetY, sourceType: mf.sourceType || 'user_local_sprite_manifest' } : null);
           if (ok) spriteOk++; else { skipped++; LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'sprite_load_failed' }); }
         }
       } else if (/\.(wav|mp3|ogg|m4a|flac|webm)$/i.test(base) || (f.type && f.type.startsWith('audio/'))) {
-        const fromMf = audioByPath[relLow] || (!rel.includes('/') ? audioByBase[base] : null) || null;
+        const fromMf = audioByPath[relLow] || audioByPath[base] || audioByBase[base] || null;
         const manifestMatches = Array.isArray(fromMf) ? fromMf : (fromMf ? [fromMf] : []);
         let fallbackAssignment = null;
         if (manifestMatches.length === 0) {
@@ -10526,13 +10629,18 @@
           };
           if (!targetSlot || !await SFX.loadLocalAudioFile(targetSlot, f, srcType, extra)) {
             skipped++;
-            LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: targetSlot ? 'audio_decode_failed' : 'unmatched_audio_slot' });
+            const failReason = targetSlot ? (SFX.lastDecodeError || 'audio_decode_failed') : 'unmatched_audio_slot';
+            LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: failReason });
             continue;
           }
           imported = true;
           audioOk++;
           const _savedProv = SFX.customProvenanceList[`${targetSlot}::${rel || fn}`] || SFX.customProvenance[targetSlot] || {};
-          if (LOCAL_ASSET_DB.enabled) await LOCAL_ASSET_DB.put({ id: `audio::${targetSlot}::${rel}`, kind: 'audio', slot: targetSlot, filename: fn || 'local_audio', relPath: rel, sourceType: srcType, sourceUrl: _savedProv.sourceUrl || '未核验', rightsHolder: _savedProv.rightsHolder || '未核验', manifestLicense: _savedProv.manifestLicense || '未核验', manifestAuthor: _savedProv.manifestAuthor || '未核验', packName: extra.packName || null, blob: f });
+          const _persistBlob = SFX._lastLoadedBlob || f;
+          if (LOCAL_ASSET_DB.enabled) {
+            const idbOk = await LOCAL_ASSET_DB.put({ id: `audio::${targetSlot}::${rel}`, kind: 'audio', slot: targetSlot, filename: fn || 'local_audio', relPath: rel, sourceType: srcType, sourceUrl: _savedProv.sourceUrl || '未核验', rightsHolder: _savedProv.rightsHolder || '未核验', manifestLicense: _savedProv.manifestLicense || '未核验', manifestAuthor: _savedProv.manifestAuthor || '未核验', packName: extra.packName || null, blob: _persistBlob });
+            if (!idbOk) LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'idb_persist_failed' });
+          }
         }
         if (!imported && assignments.length === 0) {
           skipped++;
@@ -10612,69 +10720,68 @@
     const urlKey = `${unitKey}:${stKey}`;
     if (!(unitKey in ART_IMG_ORIG)) ART_IMG_ORIG[unitKey] = ART_IMG[unitKey];
     if (LOCAL_SPRITE_URLS[urlKey]) { try { URL.revokeObjectURL(LOCAL_SPRITE_URLS[urlKey]); } catch (_) {} }
-    let digest = 'unhashed', sizeBytes = Number(file.size || 0) || 0;
+    let digest = 'unhashed', sizeBytes = Number(file.size || 0) || 0, persistBlob = file;
     try {
       if (file.arrayBuffer) {
         const ab = await file.arrayBuffer();
         sizeBytes = ab.byteLength || sizeBytes;
         digest = await SFX.computeDigest(ab);
+        try { const _b = new Blob([ab], { type: file.type || 'image/png' }); persistBlob = (_b && typeof _b.arrayBuffer === 'function') ? _b : file; } catch (_) {}
       }
     } catch (_) {}
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(persistBlob);
     LOCAL_SPRITE_URLS[urlKey] = url;
-    const img = new Image();
-    img.onload = () => {
-      const w = img.naturalWidth || img.width || 48, h = img.naturalHeight || img.height || 48;
-      const explicitRows = !!(opts && Number.isFinite(Number(opts.directions)) && Number(opts.directions) >= 1);
-      const explicitFrames = !!(opts && Number.isFinite(Number(opts.frames)) && Number(opts.frames) >= 1);
-      let rows = explicitRows ? Math.max(1, Math.round(Number(opts.directions))) : 1;
-      let frames = explicitFrames ? Math.max(1, Math.round(Number(opts.frames))) : 1;
-      const filename = String(file.name || '').toLowerCase();
-      const tagged17Direction = /(?:^|[_\-.])(?:17dir|dir17|17direction|17directions)(?:[_\-.]|$)/.test(filename);
-      if (!explicitRows && tagged17Direction) rows = 17;
-      if (!explicitFrames) {
-        if (rows >= 8 && h % rows === 0 && h > 0) {
-          const impliedFrames = w / (h / rows);
-          const roundedFrames = Math.round(impliedFrames);
-          if (roundedFrames >= 1 && Math.abs(impliedFrames - roundedFrames) < 0.03) frames = Math.min(64, roundedFrames);
+    const srcType = (opts && opts.sourceType) ? opts.sourceType : 'user_local_file';
+    const ok = await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width || 48, h = img.naturalHeight || img.height || 48;
+        const explicitRows = !!(opts && Number.isFinite(Number(opts.directions)) && Number(opts.directions) >= 1);
+        const explicitFrames = !!(opts && Number.isFinite(Number(opts.frames)) && Number(opts.frames) >= 1);
+        let rows = explicitRows ? Math.max(1, Math.round(Number(opts.directions))) : 1;
+        let frames = explicitFrames ? Math.max(1, Math.round(Number(opts.frames))) : 1;
+        const filename = String(file.name || '').toLowerCase();
+        const tagged17Direction = /(?:^|[_\-.])(?:17dir|dir17|17direction|17directions)(?:[_\-.]|$)/.test(filename);
+        if (!explicitRows && tagged17Direction) rows = 17;
+        if (!explicitFrames) {
+          if (rows >= 8 && h % rows === 0 && h > 0) {
+            const impliedFrames = w / (h / rows);
+            const roundedFrames = Math.round(impliedFrames);
+            if (roundedFrames >= 1 && Math.abs(impliedFrames - roundedFrames) < 0.03) frames = Math.min(64, roundedFrames);
+          }
+          if (frames === 1 && rows === 1 && w >= h * 2 && h > 0) frames = Math.max(2, Math.min(24, Math.round(w / h)));
+          else if (frames === 1 && !explicitRows && h >= w * 4 && w > 0) { rows = (h >= w * 12) ? 16 : 8; frames = 1; }
         }
-        if (frames === 1 && rows === 1 && w >= h * 2 && h > 0) frames = Math.max(2, Math.min(24, Math.round(w / h)));
-        else if (frames === 1 && !explicitRows && h >= w * 4 && w > 0) { rows = (h >= w * 12) ? 16 : 8; frames = 1; }
-      }
-      const fw = Math.max(1, Math.floor(w / frames));
-      const fh = Math.max(1, Math.floor(h / rows));
-      if (!ART_SHEET[unitKey] || ART_SHEET[unitKey].img) ART_SHEET[unitKey] = {};
-      const scale = (opts && Number.isFinite(Number(opts.scale)) && Number(opts.scale) > 0) ? Number(opts.scale) : 1;
-      const fps = (opts && Number.isFinite(Number(opts.fps)) && Number(opts.fps) > 0) ? Number(opts.fps) : 12;
-      const offsetX = (opts && Number.isFinite(Number(opts.offsetX))) ? Number(opts.offsetX) : 0;
-      const offsetY = (opts && Number.isFinite(Number(opts.offsetY))) ? Number(opts.offsetY) : 0;
-      ART_SHEET[unitKey][stKey] = { img, frames, rows, fw, fh, scale, fps, offsetX, offsetY, filename: file.name || 'sheet.png' };
-      if (stKey === 'default' || stKey === 'idle') ART_IMG[unitKey] = img;
-      if (!LOCAL_SPRITE_META[unitKey]) LOCAL_SPRITE_META[unitKey] = {};
-      LOCAL_SPRITE_META[unitKey][stKey] = `${file.name || 'local.png'} (${frames}帧×${rows}向)`;
-      LOCAL_SPRITE_PROVENANCE[urlKey] = {
-        slot: unitKey,
-        kind: 'sprite',
-        animState: stKey,
-        filename: file.name || 'local.png',
-        sizeBytes,
-        digest,
-        frames,
-        directions: rows,
-        sourceType: (opts && opts.sourceType) ? opts.sourceType : 'user_local_file',
-        importedAt: new Date().toISOString(),
-        verifiedInHostChrome: false
+        const fw = Math.max(1, Math.floor(w / frames));
+        const fh = Math.max(1, Math.floor(h / rows));
+        if (!ART_SHEET[unitKey] || ART_SHEET[unitKey].img) ART_SHEET[unitKey] = {};
+        const prevMask = (ART_SHEET[unitKey][stKey] && ART_SHEET[unitKey][stKey].maskImg) ? ART_SHEET[unitKey][stKey].maskImg : null;
+        const scale = (opts && Number.isFinite(Number(opts.scale)) && Number(opts.scale) > 0) ? Number(opts.scale) : 1;
+        const fps = (opts && Number.isFinite(Number(opts.fps)) && Number(opts.fps) > 0) ? Number(opts.fps) : 12;
+        const offsetX = (opts && Number.isFinite(Number(opts.offsetX))) ? Number(opts.offsetX) : 0;
+        const offsetY = (opts && Number.isFinite(Number(opts.offsetY))) ? Number(opts.offsetY) : 0;
+        ART_SHEET[unitKey][stKey] = { img, maskImg: prevMask, frames, rows, fw, fh, scale, fps, offsetX, offsetY, filename: file.name || 'sheet.png' };
+        if (stKey === 'default' || stKey === 'idle') ART_IMG[unitKey] = img;
+        if (!LOCAL_SPRITE_META[unitKey]) LOCAL_SPRITE_META[unitKey] = {};
+        LOCAL_SPRITE_META[unitKey][stKey] = `${file.name || 'local.png'} (${frames}帧×${rows}向)`;
+        LOCAL_SPRITE_PROVENANCE[urlKey] = {
+          slot: unitKey, kind: 'sprite', animState: stKey, filename: file.name || 'local.png',
+          sizeBytes, digest, frames, directions: rows,
+          sourceType: srcType, isTestFixture: srcType === 'test_fixture_non_original',
+          importedAt: new Date().toISOString(), verifiedInHostChrome: false
+        };
+        renderSpriteAssetList();
+        renderAssetAuditPanel();
+        addAlert(`🎨 已在本地加载精灵 ${unitKey}[${stKey}]: ${LOCAL_SPRITE_META[unitKey][stKey]}`, 'ok');
+        resolve(true);
       };
-      renderSpriteAssetList();
-      renderAssetAuditPanel();
-      if (!(opts && opts.skipDbSave) && LOCAL_ASSET_DB.enabled) {
-        LOCAL_ASSET_DB.put({ id: `sprite::${urlKey}`, kind: 'sprite', slot: unitKey, animState: stKey, filename: file.name || 'local.png', sourceType: (opts && opts.sourceType) || 'user_local_file', opts: opts ? { frames: opts.frames, directions: opts.directions, fps: opts.fps, scale: opts.scale, offsetX: opts.offsetX, offsetY: opts.offsetY } : null, blob: file });
-      }
-      addAlert(`🎨 已在本地加载精灵 ${unitKey}[${stKey}]: ${LOCAL_SPRITE_META[unitKey][stKey]}`, 'ok');
-    };
-    img.onerror = () => { if (LOCAL_SPRITE_URLS[urlKey] === url) { try { URL.revokeObjectURL(url); } catch (_) {} delete LOCAL_SPRITE_URLS[urlKey]; } addAlert(`⚠ 本地精灵加载失败: ${file.name}`, 'warn'); };
-    img.src = url;
-    return true;
+      img.onerror = () => { if (LOCAL_SPRITE_URLS[urlKey] === url) { try { URL.revokeObjectURL(url); } catch (_) {} delete LOCAL_SPRITE_URLS[urlKey]; } addAlert(`⚠ 本地精灵加载失败: ${file.name}`, 'warn'); resolve(false); };
+      img.src = url;
+    });
+    if (ok && !(opts && opts.skipDbSave) && LOCAL_ASSET_DB.enabled) {
+      await LOCAL_ASSET_DB.put({ id: `sprite::${urlKey}`, kind: 'sprite', slot: unitKey, animState: stKey, filename: file.name || 'local.png', sourceType: srcType, opts: opts ? { frames: opts.frames, directions: opts.directions, fps: opts.fps, scale: opts.scale, offsetX: opts.offsetX, offsetY: opts.offsetY } : null, blob: persistBlob });
+    }
+    return ok;
   }
   function clearLocalSprites() {
     Object.keys(ART_IMG_ORIG).forEach(k => { if (ART_IMG_ORIG[k] === undefined) delete ART_IMG[k]; else ART_IMG[k] = ART_IMG_ORIG[k]; delete ART_IMG_ORIG[k]; });
@@ -10726,7 +10833,7 @@
     const verifiedOriginalCount = audioRecs.filter(r => r && r.provenanceStatus === 'verified_original').length;
     const candidateLocalOriginalCount = audioRecs.filter(r => r && !r.isTestFixture && r.sourceType !== 'user_local_cesp_manifest' && r.sourceType !== 'user_local_cesp_folder' && r.provenanceStatus !== 'verified_original').length;
     return {
-      version: 'local-343',
+      version: 'local-347',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -10895,8 +11002,9 @@
   }
   const _folderEl = document.getElementById('input-folder-assets');
   if (_folderEl) _folderEl.addEventListener('change', async () => {
-    const res = await importLocalAssetBatch(_folderEl.files);
+    const picked = Array.from(_folderEl.files || []);
     _folderEl.value = '';
+    const res = await importLocalAssetBatch(picked);
     addAlert(`📁 文件夹导入完成：音频 ${res.audioOk} · 精灵 ${res.spriteOk} · 团队色遮罩 ${res.maskOk}（跳过 ${res.skipped}）`, (res.audioOk + res.spriteOk + res.maskOk) > 0 ? 'ok' : 'warn');
   });
   setTimeout(() => { restoreLocalAssetsFromDb().catch(() => {}); }, 200);
