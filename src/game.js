@@ -410,7 +410,8 @@
     click() { this.uiClick(); },
     _lastOrderVoiceTs: 0,
     order() {
-      this.tone(540, 0.05, 'triangle', 0.05, 780);
+      if (this.playCustom('order', 0.65)) this._record('order', 80, true);
+      else this.tone(540, 0.05, 'triangle', 0.05, 780);
       try {
         if (typeof G !== 'undefined' && G.selectedIds && G.selectedIds.size > 0 && typeof getEntity === 'function') {
           const now = performance.now();
@@ -421,25 +422,25 @@
         }
       } catch (_) {}
     },
-    error() { this.tone(185, 0.14, 'sawtooth', 0.07, 130); this.tone(145, 0.14, 'sawtooth', 0.06, 105, 0.1); },
+    error() { if (this.playCustom('error', 0.78)) { this._record('error', 180, true); return; } this.tone(185, 0.14, 'sawtooth', 0.07, 130); this.tone(145, 0.14, 'sawtooth', 0.06, 105, 0.1); },
     stim() { if (this.playCustom('stim', 0.8)) { this._record('stim', 220, true); return; } this.noise(0.18, 0.09, 3600); this.tone(680, 0.14, 'sawtooth', 0.05, 1180); },
-    heal() { this.tone(760, 0.12, 'sine', 0.03, 1120); },
+    heal() { if (this.playCustom('heal', 0.72)) { this._record('heal', 160, true); return; } this.tone(760, 0.12, 'sine', 0.03, 1120); },
     yamato() { if (this.playCustom('yamato', 0.9)) { this._record('yamato', 750, true); return; } this.tone(180, 0.7, 'sawtooth', 0.09, 640); this.noise(0.4, 0.15, 650); this.tone(90, 0.4, 'square', 0.12, 34, 0.35); },
     laser() { if (this.playCustom('laser', 0.7)) { this._record('laser', 120, true); return; } this.tone(840, 0.09, 'sawtooth', 0.05, 320); },
     missile() { if (this.playCustom('missile', 0.75)) { this._record('missile', 180, true); return; } this.noise(0.14, 0.07, 1900); this.tone(540, 0.12, 'triangle', 0.05, 220); },
-    scan() { this.tone(420, 0.18, 'sine', 0.07, 980); this.tone(980, 0.25, 'sine', 0.06, 620, 0.15); },
-    cloak() { this.tone(920, 0.14, 'sine', 0.05, 260); },
+    scan() { if (this.playCustom('scan', 0.8)) { this._record('scan', 350, true); return; } this.tone(420, 0.18, 'sine', 0.07, 980); this.tone(980, 0.25, 'sine', 0.06, 620, 0.15); },
+    cloak() { if (this.playCustom('cloak', 0.75)) { this._record('cloak', 220, true); return; } this.tone(920, 0.14, 'sine', 0.05, 260); },
     nukeWarn() { if (this.playCustom('nukeWarn', 0.9)) { this._record('nukeWarn', 800, true); return; } this.tone(520, 0.22, 'sawtooth', 0.09, 760); this.tone(760, 0.22, 'sawtooth', 0.09, 520, 0.24); this.tone(520, 0.28, 'sawtooth', 0.09, 820, 0.48); },
     nukeBoom() { if (this.playCustom('nukeBoom', 0.95)) { this._record('nukeBoom', 1100, true); return; } this.noise(1.1, 0.22, 320); this.tone(78, 1.0, 'sawtooth', 0.18, 20); },
     warp() { if (this.playCustom('warp', 0.75)) { this._record('warp', 300, true); return; } this.tone(320, 0.28, 'sine', 0.07, 920); this.tone(640, 0.22, 'triangle', 0.05, 1280, 0.06); },
     photon() { if (this.playCustom('photon', 0.75)) { this._record('photon', 140, true); return; } this.tone(680, 0.1, 'sine', 0.05, 340); },
     storm() { if (this.playCustom('storm', 0.85)) { this._record('storm', 550, true); return; } this.noise(0.55, 0.14, 2400); this.tone(920, 0.45, 'sawtooth', 0.06, 260); },
-    matrix() { this.tone(520, 0.14, 'sine', 0.08, 860); this.tone(780, 0.18, 'triangle', 0.06, 1040, 0.07); },
-    irradiate() { this.noise(0.35, 0.08, 1100); this.tone(310, 0.35, 'sawtooth', 0.07, 190); },
-    swarm() { this.noise(0.32, 0.08, 420); this.tone(180, 0.28, 'sawtooth', 0.06, 110); },
-    plague() { this.noise(0.35, 0.09, 680); this.tone(240, 0.3, 'square', 0.05, 130); },
-    consume() { this.tone(220, 0.14, 'sawtooth', 0.07, 480); this.noise(0.12, 0.06, 900); },
-    stasis() { this.tone(540, 0.25, 'sine', 0.08, 860); this.tone(720, 0.22, 'triangle', 0.06, 420); },
+    matrix() { if (this.playCustom('matrix', 0.8)) { this._record('matrix', 260, true); return; } this.tone(520, 0.14, 'sine', 0.08, 860); this.tone(780, 0.18, 'triangle', 0.06, 1040, 0.07); },
+    irradiate() { if (this.playCustom('irradiate', 0.8)) { this._record('irradiate', 360, true); return; } this.noise(0.35, 0.08, 1100); this.tone(310, 0.35, 'sawtooth', 0.07, 190); },
+    swarm() { if (this.playCustom('swarm', 0.8)) { this._record('swarm', 340, true); return; } this.noise(0.32, 0.08, 420); this.tone(180, 0.28, 'sawtooth', 0.06, 110); },
+    plague() { if (this.playCustom('plague', 0.8)) { this._record('plague', 360, true); return; } this.noise(0.35, 0.09, 680); this.tone(240, 0.3, 'square', 0.05, 130); },
+    consume() { if (this.playCustom('consume', 0.8)) { this._record('consume', 220, true); return; } this.tone(220, 0.14, 'sawtooth', 0.07, 480); this.noise(0.12, 0.06, 900); },
+    stasis() { if (this.playCustom('stasis', 0.82)) { this._record('stasis', 320, true); return; } this.tone(540, 0.25, 'sine', 0.08, 860); this.tone(720, 0.22, 'triangle', 0.06, 420); },
     rifle() {
       if (this.playCustom('rifle', 0.7)) { this._record('rifle', 150, true); return; }
       if (!this.enabled) return;
@@ -480,7 +481,7 @@
     explode() { if (this.playCustom('explode', 0.85)) { this._record('explode', 320, true); return; } this._record('explode', 320, false); this.noise(0.32, 0.14, 480); this.tone(92, 0.3, 'triangle', 0.11, 26); },
     siege() { if (this.playCustom('siege', 0.8)) { this._record('siege', 280, true); return; } this.tone(155, 0.12, 'sawtooth', 0.06, 85); this.tone(245, 0.12, 'square', 0.05, 135, 0.11); },
     ready() { if (this.playCustom('ready', 0.8)) { this._record('ready', 300, true); return; } this._record('ready', 300, false); this.tone(523, 0.07, 'triangle', 0.07); this.tone(659, 0.07, 'triangle', 0.07, null, 0.08); this.tone(784, 0.14, 'triangle', 0.07, null, 0.16); },
-    alert() { this.tone(880, 0.1, 'square', 0.06); this.tone(660, 0.14, 'square', 0.06, null, 0.12); },
+    alert() { if (this.playCustom('alert', 0.8)) { this._record('alert', 260, true); return; } this.tone(880, 0.1, 'square', 0.06); this.tone(660, 0.14, 'square', 0.06, null, 0.12); },
     voiceLast: 0,
     speak(text) {
       if (!this.enabled || !this.voiceOn) return;
@@ -1641,7 +1642,7 @@
   }
   function getEntityDeathClipDuration(e) {
     const key = e && e.type ? ((e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type) : null;
-    const dSheet = (key && typeof ART_SHEET !== 'undefined' && ART_SHEET[key]) ? (ART_SHEET[key].death || (key === 'tank_siege' && ART_SHEET.tank ? ART_SHEET.tank.death : null)) : null;
+    const dSheet = (key && typeof ART_SHEET !== 'undefined') ? ((ART_SHEET[key] && ART_SHEET[key].death) || (key === 'tank_siege' && ART_SHEET.tank ? ART_SHEET.tank.death : null)) : null;
     if (dSheet && dSheet.img) {
       const dFps = (Number.isFinite(dSheet.fps) && dSheet.fps > 0) ? dSheet.fps : 12;
       return Math.max(0.001, (Number(dSheet.frames) || 1) / dFps);
@@ -1650,8 +1651,8 @@
   }
   function resolveDeathAnimationFrame(da) {
     const key = da ? (da.sheetKey || da.type || null) : null;
-    const dSheet = (key && typeof ART_SHEET !== 'undefined' && ART_SHEET[key])
-      ? (ART_SHEET[key].death || (key === 'tank_siege' && ART_SHEET.tank ? ART_SHEET.tank.death : null))
+    const dSheet = (key && typeof ART_SHEET !== 'undefined')
+      ? ((ART_SHEET[key] && ART_SHEET[key].death) || (key === 'tank_siege' && ART_SHEET.tank ? ART_SHEET.tank.death : null))
       : null;
     if (!dSheet || !dSheet.img) return { hasSheet: false, hasMask: false };
     const dFrames = Math.max(1, dSheet.frames || 1);
@@ -10041,8 +10042,8 @@
     }
     return null;
   }
-  const UI_SFX_KEYS = new Set(['click', 'place', 'ready']);
-  const WEAPON_SFX_KEYS = new Set(['rifle', 'flame', 'cannon', 'slash', 'acid', 'explode', 'stim', 'yamato', 'storm', 'nukeWarn', 'nukeBoom', 'siege', 'liftoff', 'burrow', 'warp', 'photon', 'laser', 'missile']);
+  const UI_SFX_KEYS = new Set(['click', 'place', 'ready', 'order', 'error', 'alert']);
+  const WEAPON_SFX_KEYS = new Set(['rifle', 'flame', 'cannon', 'slash', 'acid', 'explode', 'stim', 'yamato', 'storm', 'nukeWarn', 'nukeBoom', 'siege', 'liftoff', 'burrow', 'warp', 'photon', 'laser', 'missile', 'scan', 'cloak', 'heal', 'matrix', 'irradiate', 'swarm', 'plague', 'consume', 'stasis']);
   function classifyAudioSlotCategory(slotKey) {
     const k = String(slotKey || '');
     if (k.startsWith('bgm_')) return 'bgm';
@@ -10055,9 +10056,9 @@
   function matchOriginalAudioSlot(filename) {
     const n = String(filename || '').toLowerCase().split(/[\\/]/).pop() || '';
     const bgmRules = [
-      ['bgm_terran', /^bgm_terran|^(?:bgm[_\-\s]?)?terran[_\-\s]?[1-4](?:\.|_|-|\s|$)/],
-      ['bgm_protoss', /^bgm_protoss|^(?:bgm[_\-\s]?)?protoss[_\-\s]?[1-4](?:\.|_|-|\s|$)/],
-      ['bgm_zerg', /^bgm_zerg|^(?:bgm[_\-\s]?)?zerg[_\-\s]?[1-4](?:\.|_|-|\s|$)/]
+      ['bgm_terran', /^bgm_terran|^(?:bgm[_\-\s]?)?terran[_\-\s]?(?:[1-4]|theme)(?:\.|_|-|\s|$)/],
+      ['bgm_protoss', /^bgm_protoss|^(?:bgm[_\-\s]?)?protoss[_\-\s]?(?:[1-4]|theme)(?:\.|_|-|\s|$)/],
+      ['bgm_zerg', /^bgm_zerg|^(?:bgm[_\-\s]?)?zerg[_\-\s]?(?:[1-4]|theme)(?:\.|_|-|\s|$)/]
     ];
     const voiceUnitRules = [
       ['scv', /voice_scv|scv_|^tsc/], ['marine', /voice_marine|marine_|^tma/], ['firebat', /voice_firebat|firebat_|^tfb/],
@@ -10097,7 +10098,18 @@
       ['nukeWarn', /nukewarn|nuclear.*launch|tadupd07/], ['nukeBoom', /nukeboom|nukehit|tnsnuk/],
       ['siege', /siegemode|ttatra/], ['liftoff', /liftoff|tblift/], ['burrow', /burrow|zbur/],
       ['warp', /warpin|pwarp/], ['photon', /photon|pphfir/], ['laser', /laser|twrfir/], ['missile', /missile|tgofir/],
-      ['click', /click|mousedown|button/], ['place', /place|build_place/]
+      ['scan', /tmiscn|comsat|(?<![a-z])scan(?![a-z])/], ['cloak', /twrclo|pdtclo|cloak/], ['heal', /tmdhea|medic_heal|(?<![a-z])heal(?![a-z])/],
+      ['matrix', /tvedef|defensive_matrix|(?<![a-z])matrix(?![a-z])/],
+      ['irradiate', /tveirr|irradiate/],
+      ['swarm', /zdeswa|dark_swarm|(?<![a-z])swarm(?![a-z])/],
+      ['plague', /zdepla|plague/],
+      ['consume', /zdecon|consume/],
+      ['stasis', /parsta|stasis/],
+      ['click', /click|mousedown|button/], ['place', /place|build_place/],
+      ['order', /ui_order|order_confirm|(?<![a-z])order(?![a-z])/],
+      ['error', /ui_error|tbuerr|pbuerr|zbuerr|(?<![a-z])error(?![a-z])|buzz/],
+      ['alert', /ui_alert|transmission|(?<![a-z])alert(?![a-z])/],
+      ['ready', /ui_ready|tadrdy|(?<![a-z])ready(?![a-z])/]
     ];
     for (const [k, re] of nonVoiceRules) { if (re.test(n)) return k; }
     // 4. Unit voice patterns (e.g., tsc*, tma*, pze*, zdr*)
@@ -10893,7 +10905,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-353',
+      version: 'local-354',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11292,7 +11304,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-353',
+      version: 'local-354',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11326,7 +11338,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local353.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local354.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');

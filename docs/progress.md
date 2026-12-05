@@ -278,3 +278,26 @@
   - **Node `vm` / Synthetic**: `node --check src/game.js` PASS; `tests/test_local353_marine_4state_runtime.js` failed before fix (`resolveUnitAnimationState must expose hasSpriteSheet=true for 1-frame idle sheet`) and PASS after fix; `node tests/run_all.js` passed all 22 test runs (`test_local353`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke both in workspace and after clean extraction of `CokeStarCraft-main-local-353.zip` into `/tmp`; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
   - **Real Host Chrome (`local-353`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; physical mouse hover edge-scroll `isTrusted=true && buttons=0`, HUD hover lock, and Chrome console logs remain **UNVERIFIED**).
   - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
+## local-354 (2026-12-05, based on `local-353`)
+- **Restorable Baseline**: `repo_backup_local353/` (exact copy of `local-353`, ZIP SHA-256 `ce495537d0aef8431744cd4f45fcc853d98891a539ed2a760fb85581a73044af`, 32 files, 0 forbidden media). All prior baselines (`baseline/v329.html`, `repo_0703f67/`, `repo_backup_edge1/`, `repo_backup_local331/`..`repo_backup_local352_codex_reviewed/`) preserved untouched.
+- **BGM / Weapon / Command / UI SFX Local Import & Event Routing (`src/game.js`)**:
+  - Extended `UI_SFX_KEYS` (`order`, `error`, `alert`) and `WEAPON_SFX_KEYS` (`scan`, `cloak`, `heal`, `matrix`, `irradiate`, `swarm`, `plague`, `consume`, `stasis`), added matching rules in `matchOriginalAudioSlot()` (including `terran_theme`/`protoss_theme`/`zerg_theme` BGM aliases, `tbuerr`/`pbuerr`/`zbuerr`/`ui_error`, `ui_order`, `ui_alert`, `tadrdy`, `tmiscn`, `twrclo`/`pdtclo`, `tmdhea`), and wired `playCustom()` into `SFX.order()`, `SFX.error()`, `SFX.alert()`, `SFX.scan()`, `SFX.cloak()`, and `SFX.heal()`.
+  - Kept `voice_*` strictly isolated from BGM/weapon/UI SFX (`voice_marine_error.mp3` → `voice_marine`, `voice_medic_heal.mp3` → `voice_medic`) and kept `SFX.allowSynthFallback = false` so all unimported original slots stay strictly silent.
+- **Multi-Race 4-State Runtime Animation Coverage**:
+  - Extended `local-353` runtime 4-state (`idle`/`walk`/`attack`/`death`) verification across 5 representative units (`zealot`, `zergling`, `dragoon`, `hydralisk`, and `tank` / sieged `tank_siege` death fallback) using explicit `test_fixture_non_original` 17-row sheets + team-color masks.
+- **Audio & Original Asset Boundary**:
+  - Re-verified the two existing attached community voice ZIPs via `CESP_ZIP_PATH` and `MARINE_ZIP_PATH` in Node `vm` strictly within their unit-voice scope; zero MP3/WAV/OGG/GRP/SMK files bundled into Canvas HTML, source ZIP, or Git; IndexedDB untouched.
+  - Original Blizzard Terran/Protoss/Zerg BGM, weapon/combat SFX, UI SFX, remaining unit voices, and `.grp`/`.smk` sprites/portraits remain missing (`verifiedOriginalAudioRecords = 0`, `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`).
+- **Verification Scope (Strict Separation)**:
+  - **Node `vm` / Synthetic**: `node --check src/game.js` PASS; `tests/test_local354_audio_routing_multirace_anim.js` failed before fix (`matchOriginalAudioSlot(ui_error.wav) expected 'error', got 'null'`) and PASS after fix; `node tests/run_all.js` passed all 23 test runs (`test_local354`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke both with metadata fixtures AND with `CESP_ZIP_PATH`/`MARINE_ZIP_PATH` pointing to the attached local voice archives, plus clean `/tmp` unzip execution; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
+  - **Real Host Chrome (`local-354`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; acoustic playback, physical mouse hover edge-scroll `isTrusted=true && buttons=0`, HUD hover lock, and Chrome console remain **UNVERIFIED**).
+  - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
+### local-354 Codex Review Fix (2026-12-05 — 6 Spell SFX Routing & Matchers)
+- **Codex Review Finding**: `WEAPON_SFX_KEYS` listed `matrix`, `irradiate`, `swarm`, `plague`, `consume`, and `stasis`, but `SFX.matrix()`, `SFX.irradiate()`, `SFX.swarm()`, `SFX.plague()`, `SFX.consume()`, and `SFX.stasis()` lacked `playCustom()` / `_record()` calls and `matchOriginalAudioSlot()` lacked filename mappings for those 6 slots.
+- **Fix Applied**:
+  - Wired `this.playCustom('<slot>', ...)` + `this._record('<slot>', ..., true)` into all 6 methods while keeping `allowSynthFallback = false` silent when unimported.
+  - Added non-colliding filename matchers in `matchOriginalAudioSlot()` (`tvedef`/`defensive_matrix`, `tveirr`/`irradiate`, `zdeswa`/`dark_swarm`, `zdepla`/`plague`, `zdecon`/`consume`, `parsta`/`stasis`), preserving `voice_*` priority isolation so unit voices never cross-slot into weapon/spell SFX.
+  - Added failing-first test `tests/test_local354_spell_sfx_routing.js` (failed before fix with `matchOriginalAudioSlot(defensive_matrix.wav) expected 'matrix', got 'null'`, PASS after fix).
+  - Re-ran `node --check src/game.js`, all 24 exported test runs (`node tests/run_all.js` including both real attached voice archives via `CESP_ZIP_PATH`/`MARINE_ZIP_PATH` and clean `/tmp` unzip), boot smoke, and 2× deterministic `pack_0703f67.py` builds (0 forbidden media). Real host Chrome & physical hover remain **UNVERIFIED**.
