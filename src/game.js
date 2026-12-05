@@ -2176,6 +2176,7 @@
     G.camX = clamp(wx - G.viewW / 2, 0, Math.max(0, MAP_W - G.viewW));
     const mapH = G.mapViewportH || getMapViewportHeight();
     G.camY = clamp(wy - mapH / 2, 0, Math.max(0, MAP_H - mapH));
+    G.edgeScrollCandidate = ''; G.edgeScrollSince = 0; G.edgeScrollArmed = false;
   }
 
   function findNearestResource(x, y, kind) {
@@ -9938,6 +9939,8 @@
           const first = getEntity(alive[0]); if (first) centerCameraOn(first.x, first.y);
         }
         G.lastGroupTap = { n, time: now };
+        const firstUnit = alive.map(getEntity).find(u => u && !u.def.isBuilding);
+        if (firstUnit) playRadioQuote(firstUnit);
         SFX.click(); refreshHud();
       }
     });
@@ -11142,7 +11145,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-366',
+      version: 'local-367',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11541,7 +11544,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-366',
+      version: 'local-367',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11620,6 +11623,7 @@
   document.getElementById('btn-menu-help')?.addEventListener('click', () => openHelpModal('hotkeys'));
   function openObjectivesModal() {
     SFX.unlock(); SFX.click();
+    hideHudTooltips(); resetEdgeScrollAndDragState();
     if (G.running) G.paused = true;
     ['modal-start', 'modal-menu', 'modal-end', 'modal-help', 'modal-log', 'modal-assets'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
     const pb = document.getElementById('pause-banner'); if (pb) pb.style.display = 'none';
@@ -11685,6 +11689,7 @@
   }
   function closeObjectivesModal() {
     SFX.unlock(); SFX.click();
+    hideHudTooltips(); resetEdgeScrollAndDragState();
     const mo = document.getElementById('modal-objectives');
     if (mo) mo.style.display = 'none';
     if (G.running) { G.paused = false; document.getElementById('overlay-screen').classList.add('hidden'); }
@@ -11731,6 +11736,7 @@
   });
   function openMessageLogModal() {
     SFX.unlock(); SFX.click();
+    hideHudTooltips(); resetEdgeScrollAndDragState();
     if (G.running) G.paused = true;
     ['modal-start', 'modal-menu', 'modal-end', 'modal-help', 'modal-objectives', 'modal-assets'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
     const pb = document.getElementById('pause-banner'); if (pb) pb.style.display = 'none';
@@ -11743,6 +11749,7 @@
   }
   function closeMessageLogModal() {
     SFX.unlock(); SFX.click();
+    hideHudTooltips(); resetEdgeScrollAndDragState();
     const ml = document.getElementById('modal-log');
     if (ml) ml.style.display = 'none';
     if (G.running) { G.paused = false; document.getElementById('overlay-screen').classList.add('hidden'); }

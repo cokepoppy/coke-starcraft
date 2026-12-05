@@ -1,10 +1,10 @@
 # StarCraft: Brood War replica
 
-Local continuation workspace for the browser replica. The immutable recovery baseline is the freshly re-downloaded Gemini Canvas **v329** export. The active local iteration is **local-330**, authored in this workspace from that baseline.
+Local continuation workspace for the browser replica. The immutable recovery baseline is the freshly re-downloaded Gemini Canvas **v329** export. The active iteration is Gemini **local-367**, based on the Codex-reviewed local-366 package. The project remains incomplete: original Blizzard audio and sprite assets are not included, and host Chrome interaction is still unverified.
 
 ## Run
 
-Run `python3 -m http.server 4173` from this directory, then open `http://127.0.0.1:4173/`. There is no build step. The exact Gemini v329 export is preserved at `baseline/v329.html`; the local working page loads `src/styles.css` and `src/game.js`. The local-330 iteration adds classic 17-row GRP direction mirroring, FPS-based local sprite playback, directional sprite preview controls, and a localhost-only loader for the manifest-listed community voice packs under the ignored `assets/community-voices/` directory. It is local Codex work, not a downloaded Gemini v330 export. The voice-pack loader does not add original music or combat sound effects.
+Run `python3 -m http.server 4173` from this directory, then open `http://127.0.0.1:4173/`. There is no build step. The exact Gemini v329 export is preserved at `baseline/v329.html`; the local working page loads `src/styles.css` and `src/game.js`. The local-330 iteration introduced classic 17-row GRP direction mirroring, FPS-based local sprite playback, directional sprite preview controls, and a localhost-only loader for manifest-listed community voice packs under the ignored `assets/community-voices/` directory. That historical iteration was local Codex work, not a downloaded Gemini v330 export. Later changes and their verification are recorded in `docs/progress.md`; the voice-pack loader does not add original music or combat sound effects.
 
 ## Baseline provenance
 
