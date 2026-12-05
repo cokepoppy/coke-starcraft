@@ -1,10 +1,10 @@
 # StarCraft: Brood War replica
 
-Local continuation workspace for the browser replica. The current baseline is the exact latest Gemini Canvas export, **v329**, downloaded on 2026-12-05.
+Local continuation workspace for the browser replica. The immutable recovery baseline is the freshly re-downloaded Gemini Canvas **v329** export. The active local iteration is **local-330**, authored in this workspace from that baseline.
 
 ## Run
 
-Run `python3 -m http.server 4173` from this directory, then open `http://127.0.0.1:4173/`. There is no build step. The exact Gemini v329 export is preserved at `baseline/v329.html`; the working page loads `src/styles.css` and `src/game.js`. Use the in-game local asset loader to import files from `assets/community-voices` when testing community voice clips.
+Run `python3 -m http.server 4173` from this directory, then open `http://127.0.0.1:4173/`. There is no build step. The exact Gemini v329 export is preserved at `baseline/v329.html`; the local working page loads `src/styles.css` and `src/game.js`. The local-330 iteration adds classic 17-row GRP direction mirroring, FPS-based local sprite playback, directional sprite preview controls, and a localhost-only loader for the manifest-listed community voice packs under the ignored `assets/community-voices/` directory. It is local Codex work, not a downloaded Gemini v330 export. The voice-pack loader does not add original music or combat sound effects.
 
 ## Baseline provenance
 
@@ -12,7 +12,7 @@ Run `python3 -m http.server 4173` from this directory, then open `http://127.0.0
 - Downloaded: 2026-12-05 18:40 Asia/Shanghai
 - Size: 1,008,616 bytes
 - SHA-256: `d9a83bd7e01d9ad919c4fda06f41570f068b7ef429ebc2b6f7a458fc5d25e182`
-- v329 contains edge-scroll diagnostics (`#edge-diag`, `window.__SC_EDGE_DIAG__`), but the real Chrome host test still needs to be completed.
+- v329 contains edge-scroll diagnostics (`#edge-diag`, `window.__SC_EDGE_DIAG__`). This project now tests the standalone local page only; Gemini-hosted checks are out of scope.
 
 ## Scope and fidelity status
 
@@ -20,7 +20,7 @@ This is a research/personal-use replica project. v329 is a functional baseline, 
 
 ## Working rules
 
-- Test the actual browser page after each code change, including a visible interaction smoke test; syntax checks alone do not establish that the game works.
+- Test the actual local Chrome page after each code change, including a visible interaction smoke test; syntax checks alone do not establish that the game works. When source art is unavailable, distinguish code-path checks from animation fidelity verification.
 - Keep `index.html` as the canonical app entrypoint and `baseline/v329.html` as the immutable recovery snapshot. Test visible game interactions after each code change.
 - Record each source asset, license, and accepted use in `assets/ASSET_PROVENANCE.md` before integrating it.
 

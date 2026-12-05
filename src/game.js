@@ -1236,7 +1236,7 @@
   const pctx = portCanvas.getContext('2d');
 
   const G = {
-    running: false, paused: false, difficulty: 'standard', gameSpeed: 1.15, speedIdx: 1, alwaysHpBars: false, hpBarMode: 'damaged', edgeScroll: true, mouseInViewport: false, miniDragging: false, camBookmarks: {}, baseCycleIdx: 0, prodCycleIdx: 0, idleCycleIdx: 0, mode2v2: false, spectator: false, templeActive: false, followId: null, macroCd: 0, chronoTimer: 0, timeline: [], lastSampleT: 0, allyAiTimer: 3, ally2v2Timer: 12, critters: [], weather: [], race: 'terran', aiRace: 'zerg', mapId: 'lost_temple', scenario: 'melee', surviveGoal: 0, apmEvents: [], peakApm: 0, totalActions: 0,
+    running: false, paused: false, difficulty: 'standard', gameSpeed: 1.15, speedIdx: 1, alwaysHpBars: false, hpBarMode: 'damaged', edgeScroll: true, edgeScrollCandidate: '', edgeScrollSince: 0, edgeScrollArmed: false, mapViewportH: 0, mouseMovedAt: 0, mouseInViewport: false, miniDragging: false, camBookmarks: {}, baseCycleIdx: 0, prodCycleIdx: 0, idleCycleIdx: 0, mode2v2: false, spectator: false, templeActive: false, followId: null, macroCd: 0, chronoTimer: 0, timeline: [], lastSampleT: 0, allyAiTimer: 3, ally2v2Timer: 12, critters: [], weather: [], race: 'terran', aiRace: 'zerg', mapId: 'lost_temple', scenario: 'melee', surviveGoal: 0, apmEvents: [], peakApm: 0, totalActions: 0,
     time: 0, nextId: 1,
     minerals: 100, gas: 0, supplyUsed: 0, supplyMax: 18,
     upgrades: { atk: 0, arm: 0 }, cheats: { fogOff: false, god: false, fast: false },
@@ -1253,6 +1253,7 @@
     drag: { active: false, x1: 0, y1: 0, x2: 0, y2: 0, panning: false, startCamX: 0, startCamY: 0, startClientX: 0, startClientY: 0 },
     lastClick: { time: 0, id: null },
     mouseScreen: { x: -100, y: -100 },
+    mouseClient: { x: -100, y: -100 },
     mouseWorld: { x: 0, y: 0 },
     ai: { minerals: 150, waveTimer: 32, waveCount: 0, prodTimer: 4, alertCooldown: 0, expanded: false, lastAlertX: 400, lastAlertY: 360 },
     stats: { trained: 0, lost: 0, killed: 0, mined: 0 },
@@ -1260,6 +1261,46 @@
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  const EDGE_SCROLL_ZONE_PX = 14;
+  const EDGE_SCROLL_DWELL_MS = 120;
+  const EDGE_SCROLL_SPEED_PX_PER_SEC = 520;
+  function getMapViewportHeight() {
+    const rect = canvas.getBoundingClientRect();
+    const consoleRect = document.getElementById('console-shell')?.getBoundingClientRect();
+    if (rect.height > 0 && consoleRect && consoleRect.height > 0) {
+      return clamp((Math.min(rect.bottom, consoleRect.top) - rect.top) * (G.viewH / rect.height), 0, G.viewH);
+    }
+    return Math.max(0, G.viewH - 178);
+  }
+  function getMaxCameraY() {
+    const mapH = G.mapViewportH || getMapViewportHeight();
+    return Math.max(0, MAP_H - mapH);
+  }
+  function getEdgeScrollCandidate(mapH) {
+    const sx = G.mouseScreen.x, sy = G.mouseScreen.y;
+    if (!G.mouseInViewport || sx < 0 || sx > G.viewW || sy < 0 || sy >= mapH) return null;
+    let dx = 0, dy = 0;
+    if (sx <= EDGE_SCROLL_ZONE_PX) dx = -1;
+    else if (sx >= G.viewW - EDGE_SCROLL_ZONE_PX) dx = 1;
+    if (sy <= EDGE_SCROLL_ZONE_PX) dy = -1;
+    else if (sy >= mapH - EDGE_SCROLL_ZONE_PX) dy = 1;
+    if (!dx && !dy) return null;
+    const hit = document.elementFromPoint(G.mouseClient.x, G.mouseClient.y);
+    if (hit && hit.closest && hit.closest('button, input, select, textarea, a, [role="button"], #top-left-bar, #top-bar .res-item')) return null;
+    return { dx, dy };
+  }
+  function getEdgeScrollDwellMs(candidateKey, now) {
+    if (candidateKey !== G.edgeScrollCandidate) {
+      G.edgeScrollCandidate = candidateKey;
+      G.edgeScrollSince = now;
+      G.edgeScrollArmed = false;
+    }
+    if (!candidateKey) return 0;
+    if (G.edgeScrollArmed) return EDGE_SCROLL_DWELL_MS;
+    const dwellMs = Math.max(0, Math.min(now - G.edgeScrollSince, now - (G.mouseMovedAt || 0)));
+    if (dwellMs >= EDGE_SCROLL_DWELL_MS) G.edgeScrollArmed = true;
+    return dwellMs;
+  }
   function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
   function getEntity(id) { return G.entities.find(e => e.id === id) || null; }
   function getResource(id) { return G.resources.find(r => r.id === id) || null; }
@@ -1440,7 +1481,7 @@
       waypoints: [],
       targetId: null, resId: null,
       cargoType: null, cargoAmt: 0, gatherTimer: 0, cd: 0,
-      walkPhase: Math.random() * 6, kills: 0,
+      walkPhase: Math.random() * 6, walkAnimTime: 0, attackAnimTime: 0, kills: 0,
       stimTimer: 0, cloakTimer: 0, sieged: false, siegeTrans: 0, yamatoCd: 0, healTargetId: null, lifted: false, burrowed: false, recoil: 0, cargo: [],
       queue: [], prodProgress: 0,
       rallyX: x + (team === TEAM_PLAYER ? 76 : -76),
@@ -1451,6 +1492,11 @@
     };
     G.entities.push(ent);
     return ent;
+  }
+  function startEntityAttackAnimation(entity) {
+    if (!entity) return;
+    entity.recoil = 1;
+    entity.attackAnimTime = 0;
   }
 
   function spawnResource(kind, x, y, amount) {
@@ -1712,7 +1758,8 @@
 
   function centerCameraOn(wx, wy) {
     G.camX = clamp(wx - G.viewW / 2, 0, Math.max(0, MAP_W - G.viewW));
-    G.camY = clamp(wy - (G.viewH - 135) / 2, 0, Math.max(0, MAP_H - (G.viewH - 135)));
+    const mapH = G.mapViewportH || getMapViewportHeight();
+    G.camY = clamp(wy - mapH / 2, 0, Math.max(0, MAP_H - mapH));
   }
 
   function findNearestResource(x, y, kind) {
@@ -1883,7 +1930,7 @@
   /* ============================================================
      8. SIMULATION (STIMPACK, REPAIR, SHIFT-QUEUE, HIGH-GROUND MISS)
      ============================================================ */
-  function updateSimulation(dt) {
+  function updateSimulation(dt, realDt = dt) {
     G.time += dt; updateActiveResearch(dt);
     G.portraitTick += dt;
     if (G.portraitTalk > 0) G.portraitTalk = Math.max(0, G.portraitTalk - dt);
@@ -2018,43 +2065,27 @@
         const el = document.getElementById(id); return !!(el && el.style && el.style.display === 'block');
       });
     const _cheatOpen = !!(document.getElementById('cheat-bar')?.classList?.contains('visible'));
-    let _mapViewH = Math.max(120, G.viewH - 135);
-    try {
-      const _hudB = document.getElementById('hud-bottom');
-      const _cRect = canvas.getBoundingClientRect();
-      if (_hudB && _cRect && _cRect.height > 0) {
-        const _hRect = _hudB.getBoundingClientRect();
-        if (_hRect && _hRect.height > 20 && _hRect.top > _cRect.top + 80) {
-          _mapViewH = Math.max(120, Math.min(G.viewH, (_hRect.top - _cRect.top) * (G.viewH / _cRect.height)));
-        }
-      }
-    } catch (_) {}
+    const _mapViewH = G.mapViewportH = getMapViewportHeight();
     let _edx = 0, _edy = 0;
-    const _canEdge = !!(G.edgeScroll && G.running && !G.paused && !_modalOpen && !_cheatOpen && !G.drag.active && !G.miniDragging && G.mouseInViewport && G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0);
-    if (_canEdge) {
-      const m = 36;
-      const topM = 36;
-      const sx = G.mouseScreen.x, sy = G.mouseScreen.y;
-      if (sx <= G.viewW + 2) {
-        if (sx < m) _edx = -1;
-        else if (sx > G.viewW - m) _edx = 1;
-      }
-      if (sy <= G.viewH + 2) {
-        if (sy < topM) _edy = -1;
-        else if ((sy > _mapViewH - m && sy <= _mapViewH + 4) || (sy > G.viewH - m && sy <= G.viewH + 2)) _edy = 1;
-      }
-      if (_edx !== 0 || _edy !== 0) {
-        G.followId = null;
-        const diag = (_edx !== 0 && _edy !== 0) ? 0.78 : 1;
-        G.camX += _edx * panSpd * 0.95 * diag;
-        G.camY += _edy * panSpd * 0.95 * diag;
-      }
+    const _canEdge = !!(G.edgeScroll && G.running && !G.paused && !_modalOpen && !_cheatOpen && !G.drag.active && !G.miniDragging && G.mouseInViewport);
+    const _candidate = _canEdge ? getEdgeScrollCandidate(_mapViewH) : null;
+    const _candidateKey = _candidate ? `${_candidate.dx},${_candidate.dy}` : '';
+    const _edgeNow = performance.now();
+    const _edgeDwellMs = getEdgeScrollDwellMs(_candidateKey, _edgeNow);
+    if (_candidate && _edgeDwellMs >= EDGE_SCROLL_DWELL_MS) {
+      _edx = _candidate.dx; _edy = _candidate.dy;
+      G.followId = null;
+      const diag = (_edx !== 0 && _edy !== 0) ? 0.78 : 1;
+      const edgePanSpd = EDGE_SCROLL_SPEED_PX_PER_SEC * Math.min(0.05, Math.max(0, realDt));
+      G.camX += _edx * edgePanSpd * diag;
+      G.camY += _edy * edgePanSpd * diag;
     }
     try {
       window.__SC_EDGE_DIAG__ = {
         edgeScroll: !!G.edgeScroll, canEdge: _canEdge, modalOpen: _modalOpen,
         inVp: !!G.mouseInViewport, sx: Math.round(G.mouseScreen.x), sy: Math.round(G.mouseScreen.y),
         viewW: Math.round(G.viewW), viewH: Math.round(G.viewH), mapViewH: Math.round(_mapViewH),
+        candidate: _candidateKey || null, dwellMs: Math.round(_edgeDwellMs),
         edx: _edx, edy: _edy, camX: Math.round(G.camX), camY: Math.round(G.camY)
       };
       const _edEl = document.getElementById('edge-diag');
@@ -2069,7 +2100,7 @@
       }
     } catch (_) {}
     G.camX = clamp(G.camX, 0, Math.max(0, MAP_W - G.viewW));
-    G.camY = clamp(G.camY, 0, Math.max(0, MAP_H - (G.viewH - 135)));
+    G.camY = clamp(G.camY, 0, Math.max(0, MAP_H - _mapViewH));
     if (G.mouseInViewport && G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0) {
       G.mouseWorld.x = G.mouseScreen.x + G.camX;
       G.mouseWorld.y = G.mouseScreen.y + G.camY;
@@ -2099,7 +2130,10 @@
         while (da < -Math.PI) da += Math.PI * 2;
         const turnRate = ['battlecruiser','carrier','arbiter','dropship','overlord','vessel'].includes(e.type) ? 5.5 : (['shuttle','tank','goliath','reaver','ultralisk','dragoon','archon'].includes(e.type) ? 9.0 : 15.0);
         e.renderAngle += da * Math.min(1, dt * turnRate);
-        if ((e.state === 'idle' || e.state === 'hold') && !e.def.flying) e.walkPhase = 0;
+        if ((e.state === 'idle' || e.state === 'hold') && !e.def.flying) {
+          e.walkPhase = 0;
+          e.walkAnimTime = 0;
+        }
       }
       if (e.ensnareTimer > 0) e.ensnareTimer = Math.max(0, e.ensnareTimer - dt);
       if (e.lockdownTimer > 0) e.lockdownTimer = Math.max(0, e.lockdownTimer - dt);
@@ -2191,6 +2225,9 @@
         }
       }
 
+      if (e.recoil > 0 || Number(e.attackAnimTime) > 0) {
+        e.attackAnimTime = Math.min(120, (Number(e.attackAnimTime) || 0) + dt);
+      }
       if (e.recoil > 0) e.recoil = Math.max(0, e.recoil - dt * 5);
       // Damaged Heavy Mech/Capital Units (<38% HP) trail authentic battle smoke!
       if (!e.def.isBuilding && e.def.maxHp >= 140 && e.hp / e.maxHp < 0.38 && Math.random() < 0.28) {
@@ -2367,11 +2404,13 @@
     const decel = (!u.landTarget && u.state === 'move' && d < 18) ? Math.max(0.42, d / 18) : 1.0;
     const spd = (u.lifted ? 58 : u.def.speed) * (u.stimTimer > 0 ? 1.55 : 1.0) * techSpd * (onCreep ? 1.18 : 1.0) * ensnareMult * decel;
     const step = Math.min(d, spd * dt);
+    const prevX = u.x, prevY = u.y;
     const nx = u.x + (dx / d) * step, ny = u.y + (dy / d) * step;
     if (isFly || !isCliffBlocked(nx, ny)) { u.x = nx; u.y = ny; }
     else if (!isCliffBlocked(nx, u.y)) u.x = nx;
     else if (!isCliffBlocked(u.x, ny)) u.y = ny;
     u.walkPhase += dt * Math.max(6, spd / 10);
+    if (Math.hypot(u.x - prevX, u.y - prevY) > 0.01) u.walkAnimTime = (Number(u.walkAnimTime) || 0) + dt;
     if ((u.stimTimer > 0 || techSpd > 1) && Math.random() < 0.25) {
       G.particles.push({ x: u.x, y: u.y + 4, vx: 0, vy: 0, life: 0.16, maxLife: 0.16, color: u.def.protoss ? '#58f0ff' : u.def.zerg ? '#ff5868' : '#ff9848', size: 3 });
     }
@@ -2514,7 +2553,7 @@
             const eligible = tgtFly ? shooters.filter(c => !c.def.groundOnly) : shooters;
             if (eligible.length > 0) {
               const totalDmg = eligible.reduce((acc, c) => acc + (c.def.dmg || 7), 0);
-              b.cd = b.def.cooldown; b.recoil = 1.0;
+              b.cd = b.def.cooldown; startEntityAttackAnimation(b);
               const audible = isVisibleAt(b.x, b.y) || b.team === TEAM_PLAYER;
               if (audible) SFX.rifle();
               G.particles.push({ x: b.x - 12, y: b.y + 4, vx: 0, vy: 0, life: 0.09, maxLife: 0.09, color: '#fff488', size: 5 });
@@ -2635,7 +2674,7 @@
         if (enemy && !enemy.def.flying) {
           u.cd = u.def.cooldown;
           const ang = Math.atan2(enemy.y - u.y, enemy.x - u.x);
-          u.angle = ang; u.renderAngle = ang; u.recoil = 1.0; u.targetId = enemy.id;
+          u.angle = ang; u.renderAngle = ang; startEntityAttackAnimation(u); u.targetId = enemy.id;
           SFX.burrow();
           // Piercing line of 6 erupting subterranean spikes!
           for (let k = 1; k <= 6; k++) {
@@ -2926,7 +2965,7 @@
 
   function fireWeapon(attacker, target) {
     if (attacker.type === 'carrier' && (attacker.interceptors || 0) <= 0) return;
-    if (attacker.isHallucination) { attacker.cd = attacker.def.cooldown; attacker.recoil = 1.0; return; }
+    if (attacker.isHallucination) { attacker.cd = attacker.def.cooldown; startEntityAttackAnimation(attacker); return; }
     const isSiege = attacker.sieged;
     const tgtFly = target.def.flying || target.lifted;
     const baseDmg = attacker.type === 'carrier' ? (attacker.interceptors || 0) * 6 : (isSiege ? attacker.def.siegeDmg : ((tgtFly && attacker.def.airDmg) ? attacker.def.airDmg : attacker.def.dmg));
@@ -2935,7 +2974,7 @@
     const dmg = baseDmg + bonus + vetBonus;
     const baseCd = isSiege ? attacker.def.siegeCooldown : attacker.def.cooldown;
     attacker.cd = baseCd / (attacker.stimTimer > 0 ? 1.6 : 1.0);
-    attacker.recoil = 1.0;
+    startEntityAttackAnimation(attacker);
     const muzzleAng = Math.atan2(target.y - attacker.y, target.x - attacker.x);
     const mx = attacker.x + Math.cos(muzzleAng) * (attacker.def.r + 5);
     const my = attacker.y + Math.sin(muzzleAng) * (attacker.def.r + 5);
@@ -3714,7 +3753,7 @@
     }
 
     // Tactile 1998 Battlefield Hover Ring & CRT Mini-Tag (Units / Buildings / Resources)
-    if (G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0 && G.mouseScreen.y < G.viewH - 138 && !G.drag.active) {
+    if (G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0 && G.mouseScreen.y < (G.mapViewportH || getMapViewportHeight()) && !G.drag.active) {
       const mwx = G.mouseScreen.x + G.camX, mwy = G.mouseScreen.y + G.camY;
       let hovEnt = null, hovRes = null;
       for (let i = visibleList.length - 1; i >= 0; i--) {
@@ -3957,7 +3996,8 @@
           ctx.translate(Math.floor(dx), Math.floor(dy - 4));
           if (da.flip && !(dSheetEntry.rows >= 8)) ctx.scale(-1, 1);
           const dFrames = Math.max(1, dSheetEntry.frames || 1);
-          const dfIdx = Math.min(dFrames - 1, Math.floor(p * dFrames));
+          const dFps = (Number.isFinite(dSheetEntry.fps) && dSheetEntry.fps > 0) ? dSheetEntry.fps : 12;
+          const dfIdx = Math.min(dFrames - 1, Math.floor((Number(da.t) || 0) * dFps));
           const dSc = (Number.isFinite(dSheetEntry.scale) && dSheetEntry.scale > 0) ? dSheetEntry.scale : 1;
           const dDw = Math.max(1, Math.round(dSheetEntry.fw * dSc));
           const dDh = Math.max(1, Math.round(dSheetEntry.fh * dSc));
@@ -4049,7 +4089,7 @@
       repair: { col: '#78ff88', lbl: '维修 (R)' }
     };
     const cmCfg = CMD_CROSS[G.cmdMode];
-    if (cmCfg && G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0 && G.mouseScreen.y < G.viewH - 135) {
+    if (cmCfg && G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0 && G.mouseScreen.y < (G.mapViewportH || getMapViewportHeight())) {
       const rx = G.mouseWorld.x, ry = G.mouseWorld.y;
       ctx.save(); ctx.strokeStyle = cmCfg.col; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(rx, ry, 12, 0, Math.PI * 2); ctx.stroke();
@@ -4058,7 +4098,7 @@
       ctx.fillText(cmCfg.lbl, rx, ry - 18); ctx.restore();
     }
     const spCfg = SPELL_AOE[G.cmdMode];
-    if (spCfg && G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0 && G.mouseScreen.y < G.viewH - 135) {
+    if (spCfg && G.mouseScreen.x >= 0 && G.mouseScreen.y >= 0 && G.mouseScreen.y < (G.mapViewportH || getMapViewportHeight())) {
       const rx = G.mouseWorld.x, ry = G.mouseWorld.y;
       ctx.save();
       ctx.fillStyle = spCfg.col + '20'; ctx.strokeStyle = spCfg.col; ctx.lineWidth = 1.6; ctx.setLineDash([6, 4]);
@@ -4393,7 +4433,7 @@
 
     if (G.shake > 14) {
       ctx.save(); ctx.fillStyle = `rgba(255, 245, 200, ${Math.min(0.42, (G.shake - 14) * 0.05)})`;
-      ctx.fillRect(0, 0, G.viewW, G.viewH - 135); ctx.restore();
+      ctx.fillRect(0, 0, G.viewW, G.mapViewportH || getMapViewportHeight()); ctx.restore();
     }
     const mmFrame = document.getElementById('minimap-frame');
     if (mmFrame) mmFrame.classList.toggle('under-attack', !!(G.running && !G.paused && G.ai && G.ai.alertCooldown > 6.5 && Math.sin(G.time * 16) > 0));
@@ -4493,6 +4533,19 @@
         c.beginPath(); c.ellipse(x, y - 3, 14, 7, 0, 0, Math.PI * 2); c.fill(); c.restore();
       }
     }
+  }
+
+  function resolveSpriteSheetDirection(angle, rowCount) {
+    const rows = Math.max(1, Math.floor(Number(rowCount) || 1));
+    const dir8 = ((Math.round((angle || 0) / (Math.PI / 4)) % 8) + 8) % 8;
+    if (rows === 17) {
+      // Classic GRP stores north through south (0..16); westward directions mirror rows 15..1.
+      const dir32 = ((Math.round(((angle || 0) + Math.PI / 2) / (Math.PI / 16)) % 32) + 32) % 32;
+      return { rowIdx: dir32 <= 16 ? dir32 : 32 - dir32, mirrored: dir32 > 16, direction32: dir32 };
+    }
+    if (rows >= 16) return { rowIdx: ((Math.round((angle || 0) / (Math.PI / 8)) % 16) + 16) % 16, mirrored: false };
+    if (rows >= 8) return { rowIdx: dir8, mirrored: false };
+    return { rowIdx: 0, mirrored: dir8 === 3 || dir8 === 4 || dir8 === 5 };
   }
 
   function drawEntity(c, e) {
@@ -4868,9 +4921,12 @@
         const bSheet = bBundle ? (bBundle.img ? bBundle : (bBundle[bState] || bBundle.default || bBundle.idle || null)) : null;
         if (bSheet && bSheet.img) {
           const bfTotal = Math.max(1, bSheet.frames || 1);
+          const bFps = (Number.isFinite(bSheet.fps) && bSheet.fps > 0) ? bSheet.fps : 12;
           const bfIdx = bState === 'attack'
-            ? Math.min(bfTotal - 1, Math.floor((1 - clamp(e.recoil || 0, 0, 1)) * bfTotal))
-            : (bfTotal >= 2 ? (Math.floor((G.time || 0) * 5 + (e.id || 0)) % bfTotal) : 0);
+            ? (bBundle && bBundle.attack ? Math.min(bfTotal - 1, Math.floor((Number(e.attackAnimTime) || 0) * bFps)) : bfTotal - 1)
+            : (bState === 'walk'
+              ? (Math.floor((Number(e.walkAnimTime) || 0) * bFps) % bfTotal)
+              : (bfTotal >= 2 ? (Math.floor((G.time || 0) * bFps + (e.id || 0)) % bfTotal) : 0));
           const bSc = (Number.isFinite(bSheet.scale) && bSheet.scale > 0) ? bSheet.scale : 1;
           const bDw = Math.max(1, Math.round(bSheet.fw * bSc));
           const bDh = Math.max(1, Math.round(bSheet.fh * bSc));
@@ -4897,11 +4953,20 @@
       const bob = moving && !e.def.flying ? Math.abs(stride) * -3.0 : 0;
       const flip = (dir8 === 3 || dir8 === 4 || dir8 === 5);
       const fireFrame = e.recoil > 0.45 ? 2 : (e.recoil > 0.08 ? 1 : 0);
-      const animState = fireFrame > 0 ? 'attack' : (moving ? 'walk' : 'idle');
       const sheetBundle = (typeof ART_SHEET !== 'undefined') ? (ART_SHEET[artKey] || ART_SHEET[e.type]) : null;
+      const attackSheet = sheetBundle && !sheetBundle.img ? sheetBundle.attack : null;
+      const attackFps = (attackSheet && Number.isFinite(attackSheet.fps) && attackSheet.fps > 0) ? attackSheet.fps : 12;
+      const attackDuration = attackSheet && attackSheet.img
+        ? Math.max(0.001, (Number(attackSheet.frames) || 1) / attackFps)
+        : 0;
+      const attackElapsed = Number(e.attackAnimTime) || 0;
+      const attackPlaying = fireFrame > 0 || (attackDuration > 0 && attackElapsed > 0 && attackElapsed < attackDuration);
+      const animState = attackPlaying ? 'attack' : (moving ? 'walk' : 'idle');
       const sheet = sheetBundle
         ? (sheetBundle.img ? sheetBundle : (sheetBundle[animState] || sheetBundle.default || sheetBundle.idle || sheetBundle.walk || null))
         : null;
+      const sheetRows = (sheet && sheet.rows) ? sheet.rows : 1;
+      const sheetDirection = resolveSpriteSheetDirection(effAng, sheetRows);
       if (art || sheet) {
         c.save();
         if (e.cloakTimer > 0 || e.def.permCloak) c.globalAlpha = 0.42;
@@ -4919,23 +4984,21 @@
         }
         if (e.type === 'dropship') c.scale(0.68, 0.68);
         if (e.def.zerg && !sheet) { const br = 1 + Math.sin(G.time * 5 + e.id) * 0.035; c.scale(br, 1 / br); }
-        const sheetRows = (sheet && sheet.rows) ? sheet.rows : 1;
-        if (flip && sheetRows < 8) c.scale(-1, 1);
+        if (sheet ? sheetDirection.mirrored : flip) c.scale(-1, 1);
         if (sheet && sheet.img) {
           const fTotal = Math.max(1, sheet.frames || 1);
+          const sheetFps = (Number.isFinite(sheet.fps) && sheet.fps > 0) ? sheet.fps : 12;
           let fIdx = 0;
           if (animState === 'attack') {
             fIdx = sheetBundle && sheetBundle.attack
-              ? Math.min(fTotal - 1, Math.floor((1 - clamp(e.recoil || 0, 0, 1)) * fTotal))
+              ? Math.min(fTotal - 1, Math.floor((Number(e.attackAnimTime) || 0) * sheetFps))
               : (fTotal - 1);
           } else if (animState === 'walk') {
-            fIdx = Math.floor((e.walkPhase || 0) * 2.4) % fTotal;
+            fIdx = Math.floor((Number(e.walkAnimTime) || 0) * sheetFps) % fTotal;
           } else {
-            fIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * 4 + (e.id || 0)) % fTotal) : 0;
+            fIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * sheetFps + (e.id || 0)) % fTotal) : 0;
           }
-          const rowIdx = sheetRows >= 16
-            ? (((Math.round(effAng / (Math.PI / 8)) % 16) + 16) % 16)
-            : (sheetRows >= 8 ? dir8 : 0);
+          const rowIdx = sheetDirection.rowIdx;
           const sc = (Number.isFinite(sheet.scale) && sheet.scale > 0) ? sheet.scale : 1;
           const dw = Math.max(1, Math.round(sheet.fw * sc));
           const dh = Math.max(1, Math.round(sheet.fh * sc));
@@ -6342,7 +6405,7 @@
       mctx.beginPath(); mctx.arc(px, py, 3 + p * 14, 0, Math.PI * 2); mctx.stroke();
       mctx.beginPath(); mctx.moveTo(px - 4, py); mctx.lineTo(px + 4, py); mctx.moveTo(px, py - 4); mctx.lineTo(px, py + 4); mctx.stroke();
     }
-    const vx = G.camX * sx, vy = G.camY * sy, vw = G.viewW * sx, vh = (G.viewH - 135) * sy;
+    const vx = G.camX * sx, vy = G.camY * sy, vw = G.viewW * sx, vh = (G.mapViewportH || getMapViewportHeight()) * sy;
     mctx.strokeStyle = 'rgba(255,255,255,0.85)'; mctx.lineWidth = 1.2;
     mctx.strokeRect(vx, vy, vw, vh);
     mctx.fillStyle = G.race === 'protoss' ? '#58f4ff' : G.race === 'zerg' ? '#ff8858' : '#ffe050';
@@ -8584,7 +8647,7 @@
     if (e.shiftKey) G.camX = clamp(G.camX + e.deltaY * 0.65, 0, Math.max(0, MAP_W - G.viewW));
     else {
       G.camX = clamp(G.camX + e.deltaX * 0.65, 0, Math.max(0, MAP_W - G.viewW));
-      G.camY = clamp(G.camY + e.deltaY * 0.65, 0, Math.max(0, MAP_H - (G.viewH - 135)));
+      G.camY = clamp(G.camY + e.deltaY * 0.65, 0, getMaxCameraY());
     }
   }, { passive: false });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -8593,6 +8656,8 @@
     if (!G.running || G.paused) return;
     const p = screenToWorld(e.clientX, e.clientY);
     G.mouseScreen.x = p.sx; G.mouseScreen.y = p.sy;
+    G.mouseClient.x = e.clientX; G.mouseClient.y = e.clientY;
+    G.mouseMovedAt = performance.now();
     G.mouseWorld.x = p.wx; G.mouseWorld.y = p.wy;
 
     if (e.button === 2) {
@@ -8633,24 +8698,28 @@
     if (!inside) {
       G.mouseInViewport = false;
       G.mouseScreen.x = -100; G.mouseScreen.y = -100;
+      G.mouseClient.x = -100; G.mouseClient.y = -100;
       return null;
     }
     const p = screenToWorld(clientX, clientY);
+    if (Math.abs(clientX - G.mouseClient.x) > 0.5 || Math.abs(clientY - G.mouseClient.y) > 0.5) G.mouseMovedAt = performance.now();
     G.mouseInViewport = true;
     G.mouseScreen.x = p.sx; G.mouseScreen.y = p.sy;
+    G.mouseClient.x = clientX; G.mouseClient.y = clientY;
     G.mouseWorld.x = p.wx; G.mouseWorld.y = p.wy;
     return p;
   }
   function clearPointerViewport() {
     G.mouseInViewport = false;
     G.mouseScreen.x = -100; G.mouseScreen.y = -100;
+    G.mouseClient.x = -100; G.mouseClient.y = -100;
   }
   window.addEventListener('pointermove', e => {
     const p = updatePointerScreenCoords(e.clientX, e.clientY);
     if (!p || !G.drag.active) return;
     if (G.drag.panning) {
       G.camX = clamp(G.drag.startCamX - (e.clientX - G.drag.startClientX), 0, Math.max(0, MAP_W - G.viewW));
-      G.camY = clamp(G.drag.startCamY - (e.clientY - G.drag.startClientY), 0, Math.max(0, MAP_H - (G.viewH - 135)));
+      G.camY = clamp(G.drag.startCamY - (e.clientY - G.drag.startClientY), 0, getMaxCameraY());
     } else { G.drag.x2 = p.sx; G.drag.y2 = p.sy; }
   });
   window.addEventListener('mousemove', e => { updatePointerScreenCoords(e.clientX, e.clientY); });
@@ -9627,9 +9696,16 @@
       const clean = String(rawPath).toLowerCase().replace(/\\/g, '/').replace(/^\.\//, '');
       const base = clean.split('/').pop();
       const rec = { slot, sourceType, manifestLicense: license, packName: packName || null };
-      if (prefix) byPath[prefix + clean] = rec;
-      byPath[clean] = rec;
-      if (base && !(base in byBase)) byBase[base] = rec;
+      const addMapped = (table, key, keepFirstPack = false) => {
+        if (!key) return;
+        const list = Array.isArray(table[key]) ? table[key] : (table[key] ? [table[key]] : []);
+        if (keepFirstPack && list.length > 0 && !list.some(item => item.packName === rec.packName)) return;
+        if (!list.some(item => item.slot === rec.slot && item.packName === rec.packName)) list.push(rec);
+        table[key] = list;
+      };
+      if (prefix) addMapped(byPath, prefix + clean);
+      addMapped(byPath, clean, true);
+      addMapped(byBase, base, true);
     };
     if (jsonObj.slots && typeof jsonObj.slots === 'object') {
       Object.entries(jsonObj.slots).forEach(([slot, fname]) => {
@@ -10031,10 +10107,9 @@
         }
       } else if (/\.(wav|mp3|ogg|m4a|flac|webm)$/i.test(base) || (f.type && f.type.startsWith('audio/'))) {
         const fromMf = audioByPath[relLow] || (!rel.includes('/') ? audioByBase[base] : null) || null;
-        let slot = fromMf ? fromMf.slot : null;
-        let srcType = fromMf ? fromMf.sourceType : 'user_local_file';
-        let extra = fromMf ? { relPath: rel, manifestLicense: fromMf.manifestLicense, packName: fromMf.packName } : { relPath: rel };
-        if (!slot) {
+        const manifestMatches = Array.isArray(fromMf) ? fromMf : (fromMf ? [fromMf] : []);
+        let slot = null;
+        if (manifestMatches.length === 0) {
           const folderUnit = inferVoiceUnitFromPath(rel);
           if (folderUnit) {
             const sub = detectVoiceSubCategory(base);
@@ -10043,12 +10118,26 @@
             slot = matchOriginalAudioSlot(fn);
           }
         }
-        if (slot && await SFX.loadLocalAudioFile(slot, f, srcType, extra)) {
+        const assignments = manifestMatches.length > 0
+          ? manifestMatches
+          : (slot ? [{ slot, sourceType: 'user_local_file', manifestLicense: null, packName: null }] : []);
+        let imported = false;
+        for (const mapping of assignments) {
+          const targetSlot = mapping.slot;
+          const srcType = mapping.sourceType || 'user_local_file';
+          const extra = { relPath: rel, manifestLicense: mapping.manifestLicense || null, packName: mapping.packName || null };
+          if (!targetSlot || !await SFX.loadLocalAudioFile(targetSlot, f, srcType, extra)) {
+            skipped++;
+            LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: targetSlot ? 'audio_decode_failed' : 'unmatched_audio_slot' });
+            continue;
+          }
+          imported = true;
           audioOk++;
-          if (LOCAL_ASSET_DB.enabled) await LOCAL_ASSET_DB.put({ id: `audio::${slot}::${rel}`, kind: 'audio', slot, filename: fn || 'local_audio', relPath: rel, sourceType: srcType, manifestLicense: extra.manifestLicense || null, packName: extra.packName || null, blob: f });
-        } else {
+          if (LOCAL_ASSET_DB.enabled) await LOCAL_ASSET_DB.put({ id: `audio::${targetSlot}::${rel}`, kind: 'audio', slot: targetSlot, filename: fn || 'local_audio', relPath: rel, sourceType: srcType, manifestLicense: extra.manifestLicense || null, packName: extra.packName || null, blob: f });
+        }
+        if (!imported && assignments.length === 0) {
           skipped++;
-          LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: slot ? 'audio_decode_failed' : 'unmatched_audio_slot' });
+          LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'unmatched_audio_slot' });
         }
       } else {
         skipped++;
@@ -10058,6 +10147,66 @@
     renderAssetsModal(); renderSpriteAssetList(); renderAssetAuditPanel();
     return { audioOk, spriteOk, maskOk, skipped };
   }
+  const _workspaceCommunityVoiceButton = document.getElementById('btn-load-workspace-community-voices');
+  if (_workspaceCommunityVoiceButton) _workspaceCommunityVoiceButton.addEventListener('click', async () => {
+    const status = document.getElementById('workspace-community-voice-status');
+    const button = _workspaceCommunityVoiceButton;
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = '⏳ 正在从本机载入社区语音…';
+    if (status) status.textContent = '逐个读取本机包清单与其中列出的 MP3；数据只进入当前浏览器本地音频池。';
+    SFX.unlock();
+    const packIds = ['sc_battlecruiser', 'sc_firebat', 'sc_kerrigan', 'sc_medic', 'sc_scv', 'sc_tank', 'sc_terran', 'sc_vessel'];
+    const files = [];
+    let audioFiles = 0, missingFiles = 0;
+    try {
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) throw new Error('此入口仅允许本机 localhost 工程使用。');
+      for (const packId of packIds) {
+        const packUrl = new URL(`./assets/community-voices/${packId}/`, location.href);
+        const manifestResponse = await fetch(new URL('openpeon.json', packUrl), { cache: 'no-store', credentials: 'same-origin' });
+        if (!manifestResponse.ok) throw new Error(`${packId}/openpeon.json HTTP ${manifestResponse.status}`);
+        const manifest = await manifestResponse.json();
+        if (!manifest || !manifest.categories || typeof manifest.categories !== 'object') throw new Error(`${packId} 缺少有效 CESP categories。`);
+        const manifestFile = new File([JSON.stringify(manifest)], 'openpeon.json', { type: 'application/json' });
+        Object.defineProperty(manifestFile, '_relPath', { value: `${packId}/openpeon.json` });
+        files.push(manifestFile);
+        const sounds = new Set();
+        Object.values(manifest.categories).forEach(category => {
+          (category && Array.isArray(category.sounds) ? category.sounds : []).forEach(item => {
+            const rawPath = typeof item === 'string' ? item : (item && (item.file || item.path));
+            const normalized = String(rawPath || '').replace(/\\/g, '/').replace(/^\.\//, '');
+            if (normalized && !normalized.startsWith('/') && !normalized.split('/').includes('..')) sounds.add(normalized);
+          });
+        });
+        for (const relPath of sounds) {
+          const audioUrl = new URL(relPath.split('/').map(encodeURIComponent).join('/'), packUrl);
+          if (audioUrl.origin !== location.origin || !audioUrl.pathname.startsWith(packUrl.pathname)) throw new Error(`${packId} 清单包含越界音频路径。`);
+          const response = await fetch(audioUrl, { cache: 'no-store', credentials: 'same-origin' });
+          if (!response.ok) { missingFiles++; continue; }
+          const blob = await response.blob();
+          const audioFile = new File([blob], relPath.split('/').pop(), { type: blob.type || 'audio/mpeg' });
+          Object.defineProperty(audioFile, '_relPath', { value: `${packId}/${relPath}` });
+          files.push(audioFile);
+          audioFiles++;
+        }
+      }
+      if (audioFiles === 0) throw new Error('本机社区语音目录未找到清单内音频文件。');
+      if (status) status.textContent = `已从本机读取 ${audioFiles} 个清单音频，正在校验并建立语音池…`;
+      const result = await importLocalAssetBatch(files);
+      const missingNote = missingFiles > 0 ? `；${missingFiles} 个清单文件未找到` : '';
+      const message = `社区语音载入完成：${audioFiles} 个音频文件，映射入池 ${result.audioOk} 个语音槽条目，跳过 ${result.skipped} 个${missingNote}；这批素材不包含 BGM 或战斗 SFX。`;
+      button.textContent = '🔊 重新载入工程内社区语音包';
+      if (status) status.textContent = message;
+      addAlert(message, result.audioOk > 0 ? 'ok' : 'warn');
+    } catch (error) {
+      const message = `本机社区语音载入失败：${error && error.message ? error.message : String(error)}`;
+      button.textContent = '🔊 重试载入工程内社区语音包';
+      if (status) status.textContent = message;
+      addAlert(message, 'warn');
+    } finally {
+      button.disabled = false;
+    }
+  });
   async function loadLocalSpriteFile(unitKey, file, animState = 'default', opts = null) {
     if (!unitKey || !file) return false;
     const stKey = SPRITE_ANIM_STATES.includes(animState) ? animState : 'default';
@@ -10077,11 +10226,21 @@
     const img = new Image();
     img.onload = () => {
       const w = img.naturalWidth || img.width || 48, h = img.naturalHeight || img.height || 48;
-      let rows = (opts && Number(opts.directions) >= 1) ? Number(opts.directions) : 1;
-      let frames = (opts && Number(opts.frames) >= 1) ? Number(opts.frames) : 1;
-      if (!(opts && opts.frames)) {
-        if (w >= h * 2 && h > 0) frames = Math.max(2, Math.min(24, Math.round(w / h)));
-        else if (h >= w * 4 && w > 0) { rows = (h >= w * 12) ? 16 : 8; frames = 1; }
+      const explicitRows = !!(opts && Number.isFinite(Number(opts.directions)) && Number(opts.directions) >= 1);
+      const explicitFrames = !!(opts && Number.isFinite(Number(opts.frames)) && Number(opts.frames) >= 1);
+      let rows = explicitRows ? Math.max(1, Math.round(Number(opts.directions))) : 1;
+      let frames = explicitFrames ? Math.max(1, Math.round(Number(opts.frames))) : 1;
+      const filename = String(file.name || '').toLowerCase();
+      const tagged17Direction = /(?:^|[_\-.])(?:17dir|dir17|17direction|17directions)(?:[_\-.]|$)/.test(filename);
+      if (!explicitRows && tagged17Direction) rows = 17;
+      if (!explicitFrames) {
+        if (rows >= 8 && h % rows === 0 && h > 0) {
+          const impliedFrames = w / (h / rows);
+          const roundedFrames = Math.round(impliedFrames);
+          if (roundedFrames >= 1 && Math.abs(impliedFrames - roundedFrames) < 0.03) frames = Math.min(64, roundedFrames);
+        }
+        if (frames === 1 && rows === 1 && w >= h * 2 && h > 0) frames = Math.max(2, Math.min(24, Math.round(w / h)));
+        else if (frames === 1 && !explicitRows && h >= w * 4 && w > 0) { rows = (h >= w * 12) ? 16 : 8; frames = 1; }
       }
       const fw = Math.max(1, Math.floor(w / frames));
       const fh = Math.max(1, Math.floor(h / rows));
@@ -10135,7 +10294,7 @@
     const records = [...audioRecs, ...spriteRecs];
     const totalBytes = records.reduce((acc, r) => acc + (Number(r.sizeBytes) || 0), 0);
     return {
-      version: 'v329',
+      version: 'local-330',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       indexedDbEnabled: LOCAL_ASSET_DB.enabled,
@@ -10162,7 +10321,7 @@
     }
     const commExtra = rep.records.filter(r => r && r.slot && r.slot.startsWith('voice_community_')).length;
     const commTxt = commExtra > 0 ? ` · 含社区扩展语音池 ${commExtra} 段（不占用 BGM/战斗SFX）` : '';
-    sumEl.innerHTML = `📦 已载入 <b>${rep.records.length}</b> 个本机文件（音频 ${rep.audioFilesImported} 段覆盖 ${rep.audioSlotsLoaded}/${rep.audioSlotsTotal} 核心槽${commTxt} · 精灵态 ${rep.spriteAnimStatesLoaded}/${rep.spriteAnimStatesTotal} · IndexedDB ${rep.indexedDbCachedCount} 条 · 合计 ${(rep.totalBytes / 1024).toFixed(1)} KB）· 宿主 Chrome 实测：<b>未验证</b>`;
+    sumEl.innerHTML = `📦 已载入 <b>${rep.records.length}</b> 个本机文件（音频 ${rep.audioFilesImported} 段覆盖 ${rep.audioSlotsLoaded}/${rep.audioSlotsTotal} 核心槽${commTxt} · 精灵态 ${rep.spriteAnimStatesLoaded}/${rep.spriteAnimStatesTotal} · IndexedDB ${rep.indexedDbCachedCount} 条 · 合计 ${(rep.totalBytes / 1024).toFixed(1)} KB）· 原作逐项音画对照：<b>未验证</b>`;
     const skipHtml = (LAST_IMPORT_SKIPPED.length > 0)
       ? `<div style="padding:4px 6px;background:#221610;border:1px solid #8a5838;font-size:9.5px;line-height:1.4;color:#ffd2a8;"><b>最近一次跳过 ${LAST_IMPORT_SKIPPED.length} 个文件</b>：${LAST_IMPORT_SKIPPED.slice(0, 12).map(x => `${x.relPath} (${x.reason})`).join('；')}${LAST_IMPORT_SKIPPED.length > 12 ? '…' : ''}</div>`
       : '';
@@ -10236,7 +10395,7 @@
       const blob = new Blob([JSON.stringify(rep, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_local_assets_audit_v329.json';
+      a.href = u; a.download = 'starcraft_local_assets_audit_local330.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert(`💾 已导出素材校验清单（${rep.records.length} 条记录）`, 'ok');
@@ -10327,6 +10486,8 @@
     if (imgFiles.length > 0) addAlert(`本机精灵 PNG 批量导入：匹配成功 ${ok}/${imgFiles.length} 个文件`, ok > 0 ? 'info' : 'warn');
   });
   let _spritePreviewTimer = null;
+  let _spritePreviewDirection32 = 0;
+  let _spritePreviewDrawFrame = null;
   function previewLoadedSprite(unitKey) {
     const bar = document.getElementById('sprite-preview-bar');
     const cvs = document.getElementById('sprite-preview-canvas');
@@ -10338,7 +10499,7 @@
     const st = bundle.walk ? 'walk' : (bundle.attack ? 'attack' : states[0]);
     const sh = bundle[st];
     bar.style.display = 'flex';
-    info.innerHTML = `<b>${unitKey}[${st}]</b> · ${sh.frames}帧 × ${sh.rows}向 · ${sh.fw}×${sh.fh}px · scale=${sh.scale || 1} · fps=${sh.fps || 12}<br><span style="color:#78d8ff;">已载入态：${states.join(', ')}</span>`;
+    _spritePreviewDirection32 = 0;
     if (_spritePreviewTimer) clearInterval(_spritePreviewTimer);
     let f = 0;
     const drawFrame = () => {
@@ -10348,17 +10509,34 @@
       const fit = Math.min(56 / Math.max(1, sh.fw), 56 / Math.max(1, sh.fh), sh.scale || 1);
       const dw = Math.max(1, Math.round(sh.fw * fit));
       const dh = Math.max(1, Math.round(sh.fh * fit));
-      ctxP.drawImage(sh.img, (f % Math.max(1, sh.frames)) * sh.fw, 0, sh.fw, sh.fh, Math.floor((64 - dw) / 2), Math.floor((64 - dh) / 2), dw, dh);
+      const angle = _spritePreviewDirection32 * (Math.PI / 16) - Math.PI / 2;
+      const direction = resolveSpriteSheetDirection(angle, sh.rows);
+      info.innerHTML = '<b>' + unitKey + '[' + st + ']</b> · ' + sh.frames + '帧 × ' + sh.rows + '行 · ' + sh.fw + '×' + sh.fh + 'px · fps=' + (sh.fps || 12) + '<br>方向 ' + (_spritePreviewDirection32 + 1) + '/32 · 图集第 ' + (direction.rowIdx + 1) + '/' + sh.rows + ' 行 · ' + (direction.mirrored ? '水平镜像' : '原向') + '<br><span style="color:#78d8ff;">已载入态：' + states.join(', ') + '</span>';
+      ctxP.save();
+      if (direction.mirrored) { ctxP.translate(cvs.width, 0); ctxP.scale(-1, 1); }
+      ctxP.drawImage(sh.img, (f % Math.max(1, sh.frames)) * sh.fw, direction.rowIdx * sh.fh, sh.fw, sh.fh, Math.floor((64 - dw) / 2), Math.floor((64 - dh) / 2), dw, dh);
+      ctxP.restore();
       f++;
     };
+    _spritePreviewDrawFrame = drawFrame;
     drawFrame();
     _spritePreviewTimer = setInterval(drawFrame, Math.max(60, Math.round(1000 / Math.max(1, sh.fps || 12))));
     return true;
   }
+  function changeSpritePreviewDirection(delta) {
+    _spritePreviewDirection32 = (_spritePreviewDirection32 + delta + 32) % 32;
+    if (_spritePreviewDrawFrame) _spritePreviewDrawFrame();
+  }
+  document.getElementById('sprite-preview-dir-prev')?.addEventListener('click', () => {
+    SFX.click(); changeSpritePreviewDirection(-1);
+  });
+  document.getElementById('sprite-preview-dir-next')?.addEventListener('click', () => {
+    SFX.click(); changeSpritePreviewDirection(1);
+  });
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'v329',
+      version: 'local-330',
       note: '仅用于映射用户本机合法提取的正版 StarCraft / Remastered 文件，严禁随项目分发版权资产。',
       audio: {
         slots: {
@@ -10373,7 +10551,7 @@
       },
       sprites: [
         { unit: 'marine', state: 'idle', file: 'marine_idle.png', frames: 2, directions: 8, fps: 8, scale: 1.0, offsetX: 0, offsetY: 0 },
-        { unit: 'marine', state: 'walk', file: 'marine_walk.png', frames: 8, directions: 8, fps: 14, scale: 1.0, offsetX: 0, offsetY: 0 },
+        { unit: 'marine', state: 'walk', file: 'marine_walk_17dir.png', frames: 8, directions: 17, fps: 14, scale: 1.0, offsetX: 0, offsetY: 0 },
         { unit: 'marine', state: 'attack', file: 'marine_attack.png', frames: 4, directions: 8, fps: 16, scale: 1.0, offsetX: 0, offsetY: 0 },
         { unit: 'marine', state: 'death', file: 'marine_death.png', frames: 6, directions: 1, fps: 12, scale: 1.0, offsetX: 0, offsetY: 0 },
         { unit: 'cc', state: 'idle', file: 'command_center_idle.png', frames: 2, directions: 1, fps: 6, scale: 1.0, offsetX: 0, offsetY: 0 },
@@ -10388,7 +10566,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_v329.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local330.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');
@@ -10820,7 +10998,7 @@
       const [type, teamStr] = btn.dataset.sb.split(':');
       const team = Number(teamStr);
       const cx = clamp(G.camX + G.viewW / 2, 120, MAP_W - 120);
-      const cy = clamp(G.camY + (G.viewH - 135) / 2, 120, MAP_H - 120);
+      const cy = clamp(G.camY + (G.mapViewportH || getMapViewportHeight()) / 2, 120, MAP_H - 120);
       const count = type === 'zergling' ? 4 : (type === 'hydralisk' && team === 1 ? 2 : 1);
       for (let i = 0; i < count; i++) {
         spawnEntity(type, cx + (Math.random()-0.5)*70, cy + (Math.random()-0.5)*70, team);
@@ -10975,7 +11153,8 @@
     G.viewH = Math.max(240, wrap.clientHeight);
     canvas.width = G.viewW; canvas.height = G.viewH;
     G.camX = clamp(G.camX, 0, Math.max(0, MAP_W - G.viewW));
-    G.camY = clamp(G.camY, 0, Math.max(0, MAP_H - (G.viewH - 135)));
+    G.mapViewportH = getMapViewportHeight();
+    G.camY = clamp(G.camY, 0, getMaxCameraY());
     renderConsoleChassis();
     renderGame();
   }
@@ -10984,7 +11163,7 @@
     if (!G.lastTs) G.lastTs = ts;
     const rawDt = Math.max(0.001, (ts - G.lastTs) / 1000); G.fps = Math.round(G.fps * 0.85 + Math.min(120, 1 / rawDt) * 0.15); const dt = Math.min(0.05, rawDt);
     G.lastTs = ts;
-    if (G.running && !G.paused) updateSimulation(dt * G.gameSpeed);
+    if (G.running && !G.paused) updateSimulation(dt * G.gameSpeed, dt);
     renderGame();
     G.rafId = requestAnimationFrame(loop);
   }
