@@ -1373,6 +1373,29 @@
     return Math.max(0, MAP_H - mapH);
   }
   const EDGE_HUD_BLOCK_SELECTOR = '#console-shell, #cg-tabs, #cmd-panel, .cmd-btn, #minimap-frame, #minimap-canvas, #info-panel, #portrait-col, #top-left-bar, #top-bar, #obs-panel, #mission-hud, #sandbox-bar, #edge-diag-panel, #overlay-screen, .modal, #cmd-tooltip, #cg-tooltip, #build-banner, #radio-sub, #alert-feed, #pause-banner, #cheat-bar, #nuke-banner, button, input, select, textarea, a, [role="button"]';
+  const EDGE_POINTER_NONE_OVERLAY_IDS = ['cmd-tooltip', 'cg-tooltip', 'build-banner', 'radio-sub', 'alert-feed', 'pause-banner', 'nuke-banner'];
+  function isPointerOverVisibleHudOverlay(clientX, clientY) {
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return false;
+    const cRect = canvas.getBoundingClientRect();
+    for (let i = 0; i < EDGE_POINTER_NONE_OVERLAY_IDS.length; i++) {
+      const el = document.getElementById(EDGE_POINTER_NONE_OVERLAY_IDS[i]);
+      if (!el || typeof el.getBoundingClientRect !== 'function') continue;
+      if (el.style && el.style.display === 'none') continue;
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const cs = window.getComputedStyle(el);
+        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+      } else {
+        const shown = !!(el.style && el.style.display && el.style.display !== 'none') ||
+          !!(el.classList && el.classList.contains && el.classList.contains('visible'));
+        if (!shown) continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      if (cRect && cRect.width > 0 && cRect.height > 0 && r.width >= cRect.width - 2 && r.height >= cRect.height - 2) continue;
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return true;
+    }
+    return false;
+  }
   function getEdgeScrollCandidate(mapH) {
     const sx = G.mouseScreen.x, sy = G.mouseScreen.y;
     const effMapH = Math.max(0, Number.isFinite(mapH) ? mapH : getMapViewportHeight());
@@ -1387,6 +1410,7 @@
     if (!dx && !dy) return null;
     const hit = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint(G.mouseClient.x, G.mouseClient.y) : null;
     if (hit && hit.closest && hit.closest(EDGE_HUD_BLOCK_SELECTOR)) return null;
+    if (isPointerOverVisibleHudOverlay(G.mouseClient.x, G.mouseClient.y)) return null;
     return { dx, dy };
   }
   function getEdgeScrollHoldMs(candidateKey, now) {
@@ -8968,7 +8992,10 @@
 
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
-    if (!G.running) return;
+    if (!G.running || G.paused) return;
+    G.followId = null;
+    G.edgeScrollCandidate = '';
+    G.edgeScrollSince = 0;
     if (e.shiftKey) G.camX = clamp(G.camX + e.deltaY * 0.65, 0, Math.max(0, MAP_W - G.viewW));
     else {
       G.camX = clamp(G.camX + e.deltaX * 0.65, 0, Math.max(0, MAP_W - G.viewW));
@@ -9044,14 +9071,22 @@
     G.edgeScrollSince = 0;
     G.edgeScrollArmed = false;
     G.miniDragging = false;
-    G.lastPointerInfo = { type: (ev && ev.type) ? ev.type : 'leave', isTrusted: !!(ev && ev.isTrusted), buttons: 0, clientX: -100, clientY: -100, sx: -100, sy: -100, hitTag: 'outside', ts: performance.now() };
+    const evType = (ev && ev.type) ? ev.type : 'leave';
+    if (evType === 'blur' || evType === 'pointercancel' || evType === 'visibilitychange') {
+      G.drag.active = false;
+      G.drag.panning = false;
+    }
+    G.lastPointerInfo = { type: evType, isTrusted: !!(ev && ev.isTrusted), buttons: 0, clientX: -100, clientY: -100, sx: -100, sy: -100, hitTag: 'outside', ts: performance.now() };
   }
   window.addEventListener('pointermove', e => {
     const p = updatePointerScreenCoords(e.clientX, e.clientY, 'pointermove', e.isTrusted, e.buttons || 0);
     if (!p || !G.drag.active) return;
     if (G.drag.panning) {
-      G.camX = clamp(G.drag.startCamX - (e.clientX - G.drag.startClientX), 0, Math.max(0, MAP_W - G.viewW));
-      G.camY = clamp(G.drag.startCamY - (e.clientY - G.drag.startClientY), 0, getMaxCameraY());
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = rect.width ? (G.viewW / rect.width) : 1;
+      const scaleY = rect.height ? (G.viewH / rect.height) : 1;
+      G.camX = clamp(G.drag.startCamX - (e.clientX - G.drag.startClientX) * scaleX, 0, Math.max(0, MAP_W - G.viewW));
+      G.camY = clamp(G.drag.startCamY - (e.clientY - G.drag.startClientY) * scaleY, 0, getMaxCameraY());
     } else { G.drag.x2 = p.sx; G.drag.y2 = p.sy; }
   });
   window.addEventListener('mousemove', e => { updatePointerScreenCoords(e.clientX, e.clientY, 'mousemove', e.isTrusted, e.buttons || 0); });
@@ -10850,7 +10885,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-351',
+      version: 'local-352',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11249,7 +11284,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-351',
+      version: 'local-352',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11283,7 +11318,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local351.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local352.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');
@@ -11872,6 +11907,12 @@
     G.camX = clamp(G.camX, 0, Math.max(0, MAP_W - G.viewW));
     G.mapViewportH = getMapViewportHeight();
     G.camY = clamp(G.camY, 0, getMaxCameraY());
+    G.edgeScrollCandidate = '';
+    G.edgeScrollSince = 0;
+    G.edgeScrollArmed = false;
+    if (G.mouseInViewport && Number.isFinite(G.mouseClient.x) && Number.isFinite(G.mouseClient.y)) {
+      updatePointerScreenCoords(G.mouseClient.x, G.mouseClient.y, 'resize', false, 0);
+    }
     renderConsoleChassis();
     renderGame();
   }
