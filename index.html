@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>StarCraft: Brood War — 1998 母巢之战完整复刻版 v329</title>
+<link rel="stylesheet" href="./src/styles.css">
+</head>
+<body>
+<div id="game-root">
+  <div id="viewport-wrap">
+    <canvas id="game-canvas"></canvas>
+
+    <div id="top-left-bar">
+      <button id="btn-mode" class="hud-pill active" title="切换触控/鼠标模式">框选/指令</button>
+      <button id="btn-idle" class="hud-pill" title="左键/F1 定位空闲农民 · Ctrl+F1 全选 · 右键/Shift+F1 一键派回采矿">空闲SCV:0</button>
+      <button id="btn-base" class="hud-pill" title="定位主基地 (Home)">基地</button><button id="btn-cam-F2" class="hud-pill cam-bm-btn" data-bm="F2" aria-pressed="false" title="视角书签 F2：未保存时点击保存，已保存时点击跳转（Shift+点击或 Shift+F2 覆盖）">📷F2</button><button id="btn-cam-F3" class="hud-pill cam-bm-btn" data-bm="F3" aria-pressed="false" title="视角书签 F3：未保存时点击保存，已保存时点击跳转（Shift+点击或 Shift+F3 覆盖）">📷F3</button><button id="btn-cam-F4" class="hud-pill cam-bm-btn" data-bm="F4" aria-pressed="false" title="视角书签 F4：未保存时点击保存，已保存时点击跳转（Shift+点击或 Shift+F4 覆盖）">📷F4</button>
+      <button id="btn-army" class="hud-pill" title="全选战斗部队 (Ctrl+A)">全军</button><button id="btn-prod" class="hud-pill" title="轮切产兵建筑 (F5)">产兵</button>
+      <button id="btn-audio" class="hud-pill active" title="音效与音乐开关">音画:开</button><button id="btn-speed" class="hud-pill" title="切换游戏速度 (Normal/Fast/Fastest)">速度:Fast</button><button id="btn-hpbar" class="hud-pill" aria-pressed="false" title="点击循环切换血条显示（受损/常显/己方）；对局中按住 Alt 键临时显示全员血条">血条:受损</button>
+      <button id="btn-pause" class="hud-pill" title="暂停/菜单 (F10)">暂停</button><button id="btn-obs" class="hud-pill" title="开关 OSL 实时战报面板">战报</button><button id="btn-help" class="hud-pill" title="三族兵种技能与快捷键指南">图鉴?</button><button id="btn-fs" class="hud-pill" title="切换全屏沉浸模式">全屏</button>
+      <span id="clock-badge">00:00</span><span id="apm-badge" style="background:rgba(6,10,14,0.78);border:1px solid #485d74;color:#ffe060;padding:2px 6px;font-size:11px;font-weight:bold;">APM:0</span>
+    </div>
+
+    <div id="top-bar">
+      <div class="res-item" title="晶体矿 (Minerals)">
+        <canvas id="ico-min" class="res-icon" width="16" height="16"></canvas>
+        <span id="res-minerals">100</span>
+      </div>
+      <div class="res-item" title="高能瓦斯 (Vespene Gas)">
+        <canvas id="ico-gas" class="res-icon" width="16" height="16"></canvas>
+        <span id="res-gas">0</span>
+      </div>
+      <div class="res-item" title="人口补给 (Supply)">
+        <canvas id="ico-sup" class="res-icon" width="16" height="16"></canvas>
+        <span id="res-supply">6/18</span>
+      </div>
+      <button type="button" class="res-item" id="res-upg-wrap" title="当前武器/护甲科技等级 (点击定位升级/产兵建筑)"><span id="res-upg">攻0/防0</span></button>
+    </div>
+
+    <div id="obs-panel"></div>
+    <div id="mission-hud"></div>
+    <div id="edge-diag" style="display:none;position:fixed;left:8px;top:34px;z-index:620;pointer-events:none;background:rgba(4,12,20,0.82);border:1px solid #3888b8;color:#98e8ff;font-size:10px;padding:2px 6px;font-family:monospace;"></div>
+    <button type="button" id="pause-banner" aria-live="polite" title="点击或按 Ctrl+P / Pause 继续对局">⏸ GAME PAUSED · 已暂停 (按 Ctrl+P 或点击恢复)</button>
+    <div id="sandbox-bar">
+      <span style="color:#ffe050;font-size:10px;font-weight:bold;">沙盒刷兵:</span>
+      <button class="hud-pill sb-btn" data-sb="marine:0">+机枪</button>
+      <button class="hud-pill sb-btn" data-sb="tank:0">+坦克</button>
+      <button class="hud-pill sb-btn" data-sb="battlecruiser:0">+大和</button>
+      <button class="hud-pill sb-btn" data-sb="archon:0">+执政官</button>
+      <button class="hud-pill sb-btn" data-sb="carrier:0">+航母</button>
+      <button class="hud-pill sb-btn" data-sb="ultralisk:0">+雷兽</button>
+      <button class="hud-pill sb-btn" data-sb="zergling:1" style="color:#ff9090;">+敌狗×4</button>
+      <button class="hud-pill sb-btn" data-sb="hydralisk:1" style="color:#ff9090;">+敌刺蛇×2</button>
+      <button class="hud-pill" id="btn-sb-clear" style="color:#ff8080;">清敌兵</button><button class="hud-pill" id="btn-sb-close" style="color:#ffe050;">关闭</button>
+    </div>
+    <div id="nuke-banner">☢ NUCLEAR LAUNCH DETECTED</div>
+    <div id="cg-tooltip" role="tooltip"></div>
+    <div id="radio-sub" role="status" aria-live="polite"></div>
+    <div id="build-banner">选择建造位置（左键放置 / 右键或 ESC 取消）</div>
+    <div id="cheat-bar"><span style="color:#ffe050;font-size:11px;font-weight:bold;">秘籍/聊天:</span><input id="cheat-input" type="text" placeholder="show me the money / black sheep wall" autocomplete="off"></div>
+    <div id="alert-feed"></div>
+  </div>
+
+  <div id="cg-tabs"><button class="cg-tab" data-cg="1">1</button><button class="cg-tab" data-cg="2">2</button><button class="cg-tab" data-cg="3">3</button><button class="cg-tab" data-cg="4">4</button><button class="cg-tab" data-cg="5">5</button><button class="cg-tab" data-cg="6" style="display:none">6</button><button class="cg-tab" data-cg="7" style="display:none">7</button><button class="cg-tab" data-cg="8" style="display:none">8</button><button class="cg-tab" data-cg="9" style="display:none">9</button></div>
+  <div id="cmd-tooltip"></div>
+
+  <!-- Pixel-Rendered 1998 Terran Metallic Console -->
+  <div id="console-shell">
+    <canvas id="console-bg-canvas"></canvas>
+
+    <div id="hud-left-wing">
+      <div class="mini-top-btns">
+        <button id="btn-mini-terrain" class="mini-btn active" title="小地图地形显示">TERRAIN</button>
+        <button id="btn-mini-ally" class="mini-btn" title="定位最近警报 (Space)">PING</button>
+        <button id="btn-mini-ping" class="mini-btn" title="点击后左键小地图或战场标记 5 秒战术信号 (也支持 Alt+左键)">📡信号</button>
+        <button id="btn-mini-color" class="mini-btn" aria-pressed="false" title="切换星际1经典友敌高对比配色 (己绿/敌红)">配色</button>
+      </div>
+      <div id="minimap-frame" title="左键移屏 · 右键/A+左键全图指令 · Alt+左键战术标记">
+        <canvas id="minimap-canvas" width="138" height="134"></canvas>
+      </div>
+    </div>
+
+    <div id="hud-center-bay">
+      <div id="info-panel">
+        <div id="info-empty">
+          STARCRAFT: BROOD WAR · 1998<br>
+          左键框选 · Shift+右键路径点 · T 兴奋剂 · O 坦克架设
+        </div>
+
+        <div id="info-single">
+          <div id="wireframe-wrap">
+            <canvas id="wireframe-canvas" width="68" height="68"></canvas>
+            <div id="unit-hp-text">1500/1500</div>
+          </div>
+          <div id="single-stats">
+            <div id="unit-title">Terran Command Center</div>
+            <div id="unit-rank">指挥中心</div>
+            <div id="unit-badges"></div>
+            <div id="prod-box">
+              <div style="font-size:10px;color:#7ef888;" id="prod-label">训练中...</div>
+              <div class="prod-bar-bg"><div class="prod-bar-fill" id="prod-fill"></div></div>
+              <div class="queue-slots" id="queue-slots"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="info-multi">
+          <div id="multi-header">已编队 0 个单位</div>
+          <div id="multi-grid"></div>
+        </div>
+      </div>
+
+      <div id="portrait-col">
+        <button id="btn-sc-menu" title="游戏菜单 (P)">MENU</button>
+        <div id="portrait-panel">
+          <canvas id="portrait-canvas" width="76" height="76"></canvas>
+          <button type="button" id="portrait-label" aria-pressed="false" title="点击或按 Ctrl+F 切换镜头跟随当前选中单位">ADJUTANT</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="hud-right-wing">
+      <div id="cmd-panel"></div>
+    </div>
+  </div>
+
+  <!-- Overlays: Start / Pause Menu / Victory-Defeat -->
+  <div id="overlay-screen">
+    <div class="sc-modal" id="modal-start">
+      <div class="sc-logo-title">STARCRAFT</div>
+      <div class="sc-logo-sub">BROOD WAR · 1998 母巢之战完整复刻版 v254</div><div id="career-badge" style="text-align:center;font-size:10px;color:#78f890;margin:-6px 0 8px 0;">战网生涯：胜场 0 · 最高分 0 · 峰值 APM 0</div>
+      <div class="briefing-box" id="start-briefing">
+        <b>1998《星际争霸：母巢之战》48 项预渲染原画 · 三族完整版</b><br>
+        • <b>三族九大对阵 + 四大战役 + 2v2：</b>7 套独立 CRT 动态头像、三族专属配乐与语音、动态天气与实景小地图。<br>
+        • <b>原版微操全实装：</b>运输机空投 <b>(L/U)</b>、航母集体召回 <b>(E)</b>、高阶圣堂合体执政官 <b>(R)</b>、黑暗圣堂隐身反隐、秃鹫蜘蛛雷 <b>(I)</b>、潜伏者穿刺 <b>(U)</b>、建筑起飞 <b>(L)</b>、幽灵核弹 <b>(N)</b>、<b>F6/F7</b> 战局存读档！
+      </div>
+      <div style="font-size:10px;color:#ffe060;margin-bottom:4px;font-weight:bold;">模式 / 经典战役剧本 (MODE & CAMPAIGN)</div>
+      <div class="diff-row" id="scenario-row" style="margin-bottom:6px;">
+        <button class="diff-btn scen-btn selected" data-scen="melee">自由遭遇战 1v1</button>
+        <button class="diff-btn scen-btn" data-scen="marsara">战役:玛萨拉防线</button>
+        <button class="diff-btn scen-btn" data-scen="nukeops">战役:核爆突袭</button>
+        <button class="diff-btn scen-btn" data-scen="aiur">战役:艾尔之怒</button>
+        <button class="diff-btn scen-btn" data-scen="char">战役:虫群崛起</button>
+        <button class="diff-btn scen-btn" data-scen="practice">自由训练 (Practice)</button>
+      </div>
+      <div style="font-size:10px;color:#8cb8d8;margin-bottom:4px;font-weight:bold;">我方阵营 (PLAYER) · 敌方电脑 (ENEMY AI) · 经典地图 (MAP)</div>
+      <div class="diff-row" id="race-row" style="margin-bottom:6px;">
+        <button class="diff-btn race-btn selected" data-race="terran">人族 Terran</button>
+        <button class="diff-btn race-btn" data-race="protoss">星灵 Protoss</button>
+        <button class="diff-btn race-btn" data-race="zerg">异虫 Zerg</button>
+      </div>
+      <div class="diff-row" id="ai-race-row" style="margin-bottom:6px;">
+        <button class="diff-btn ai-race-btn selected" data-airace="zerg">敌军: 异虫 Z</button>
+        <button class="diff-btn ai-race-btn" data-airace="terran">敌军: 人族 T</button>
+        <button class="diff-btn ai-race-btn" data-airace="protoss">敌军: 星灵 P</button>
+      </div>
+      <div class="diff-row" id="map-row" style="margin-bottom:8px;">
+        <button class="diff-btn map-btn selected" data-map="lost_temple">失落的神庙 (荒地)</button>
+        <button class="diff-btn map-btn" data-map="bgh">猎人 BGH (焦土富矿)</button>
+        <button class="diff-btn map-btn" data-map="fighting_spirit">斗魂 (冰原)</button>
+      </div>
+      <div class="diff-row">
+        <button class="diff-btn" data-diff="casual">休闲 (Casual)</button>
+        <button class="diff-btn selected" data-diff="standard">标准 (Standard)</button>
+        <button class="diff-btn" data-diff="brutal">残酷 (Brutal)</button>
+        <button class="diff-btn" id="btn-2v2">2v2 友军:关</button>
+        <button class="diff-btn" id="btn-spec">AI观战:关</button>
+      </div>
+      <button class="primary-btn" id="btn-launch">开始战役 (LAUNCH)</button>
+      <div class="controls-hint">
+        <b>快捷键：</b>左键框选(12) · 双击/Ctrl+点击同兵种 · <b>Shift+右键</b>路径点 · <b>A</b>攻击移动 · <b>H</b>固守 · <b>P</b>巡逻 · <b>T</b>兴奋剂 · <b>O</b>坦克架设 · <b>Ctrl+1~5</b>编队(双击定位) · <b>Space</b>跳至警报 · <b>F1</b>空闲SCV。
+      </div>
+    </div>
+
+    <div class="sc-modal" id="modal-help" style="display:none;max-height:84vh;overflow-y:auto;">
+      <div class="sc-logo-title" style="font-size:20px;">BROOD WAR 战术图鉴</div>
+      <div class="sc-logo-sub">三族标志性技能 · 快捷键 · 1998 经典秘籍</div>
+      <div id="help-tabs" role="tablist" aria-label="帮助分类">
+        <button type="button" class="help-tab active" data-htab="guide" role="tab" aria-selected="true">三族战术图鉴</button>
+        <button type="button" class="help-tab" data-htab="hotkeys" role="tab" aria-selected="false">经典快捷键速查</button>
+        <button type="button" class="help-tab" data-htab="tech" role="tab" aria-selected="false">科技树引导 (F8)</button>
+      </div>
+      <div id="help-pane-guide" class="briefing-box" style="font-size:11px;line-height:1.6;">
+        <b>中央神庙视野塔：</b>派兵占领地图正中萨尔纳加遗迹即可点亮 430px 全中路雷达视野！<br><b>人族 Terran：</b>机枪/火蝠 <b>T</b>兴奋剂 · 医疗兵自动治疗 / <b>D</b>防护矩阵 · 运输机 <b>L/U</b>空投 · 秃鹫战车 <b>I</b>埋蜘蛛雷 · 攻城坦克 <b>O</b>架设溅射 · 幽灵特工 <b>C</b>隐形 / <b>E</b>EMP / <b>N</b>核打击 · 战列巡洋舰 <b>Y</b>大和炮 · 基地 <b>S</b>雷达扫描 / <b>L</b>建筑起飞降落。<br>
+        <b>星灵 Protoss：</b>探机折跃放下即解放 · 全员蓝盾脱战自动回盾 · 高阶圣堂 <b>T</b>灵能风暴 / <b>F</b>冰冻力场 / 2个按 <b>R</b>合体执政官 · 黑暗圣堂 <b>K</b>永久隐身 · 航母 <b>E</b>集体召回。<br>
+        <b>异虫 Zerg：</b>母巢双倍孵化跳虫 · 跳虫/刺蛇 <b>U</b>潜地伏击 · <b>潜伏者</b>按 <b>U</b>潜地发射直线穿透地刺 · 领主反隐 / <b>Q</b>瘟疫毒云 / <b>W</b>黑暗虫群 · 飞龙跨崖空袭 · 雷兽巨刃溅射。<br>
+        <b>进阶微操快捷键：</b><b>Tab / Shift+Tab</b> 混合编队兵种子编队跳切 · <b>Ctrl+H</b> 全军原地固守 · <b>Esc</b> 取消建造（退75%）或取消队尾训练（全额） · 底部 12 格线框 <b>Shift+点击</b>剔除 / <b>Ctrl+点击</b>筛同兵种 · 编队标签 <b>右键</b>快速覆盖绑定 · <b>F6/F7</b> 战局存读档。<br>
+        <b>1998 经典秘籍（按 Enter 输入）：</b><code style="color:#ffe050;">show me the money</code>（+1万矿气）、<code style="color:#ffe050;">black sheep wall</code>（全图）、<code style="color:#ffe050;">power overwhelming</code>（无敌）、<code style="color:#ffe050;">operation cwal</code>（5倍速）、<code style="color:#ffe050;">something for nothing</code>（攻防+1）、<code style="color:#ffe050;">food for thought</code>（200人口）、<code style="color:#ffe050;">there is no cow level</code>（直接胜利）。
+      </div>
+      <div id="help-pane-hotkeys" class="briefing-box" style="display:none;font-size:10.5px;line-height:1.55;">
+        <div class="hk-grid">
+          <div class="hk-card"><div class="hk-title">编队与选择</div><span class="hk-k">Ctrl+1~9</span> 绑定编队 · <span class="hk-k">Shift+1~9</span> 追加<br><span class="hk-k">Alt+1~9</span> 抢编队 · <span class="hk-k">Tab / Shift+Tab</span> 混编切换<br><span class="hk-k">双击 / Ctrl+左键</span> 选同屏同类单位<br><span class="hk-k">F1 / Ctrl+A</span> 空闲农民 / 全军 · <span class="hk-k">攻0/防0</span> 定位产兵/升级建筑</div>
+          <div class="hk-card"><div class="hk-title">指令与微操</div><span class="hk-k">A / M / P / H</span> 攻击移动 / 移动 / 巡逻 / 固守<br><span class="hk-k">Shift+右键 / A / M</span> 路径点队列<br><span class="hk-k">Esc</span> 取消建造(退75%)或队尾训练<br><span class="hk-k">头像单击 / 双击</span> 居中定位 / 镜头跟随</div>
+          <div class="hk-card"><div class="hk-title">视角与小地图</div><span class="hk-k">Space</span> 跳转警报 · <span class="hk-k">Backspace / Home</span> 轮切基地<br><span class="hk-k">Shift+F2~F4 / F2~F4</span> 保存与跳转视角书签<br><span class="hk-k">📡信号 / Alt+左键</span> 5秒战术标记<br><span class="hk-k">TERRAIN / 配色</span> 地形与友敌高对比切换</div>
+          <div class="hk-card"><div class="hk-title">视听与系统</div><span class="hk-k">+ / -</span> 游戏调速 (Normal ~ Turbo 2x)<br><span class="hk-k">Ctrl+M / Ctrl+S</span> 背景音乐 / 战斗音效静音<br><span class="hk-k">F9/F10/F11</span> 目标/菜单/日志 · <span class="hk-k">Ctrl+F</span> 跟随<br><span class="hk-k">Ctrl+P / Pause</span> 战局暂停 · <span class="hk-k">Shift+?</span> 速查表</div>
+        </div>
+      </div>
+      <div id="help-pane-tech" class="briefing-box" style="display:none;font-size:11px;line-height:1.5;"></div>
+      <div id="history-box" style="background:#050b08;border:1px solid #2b6636;padding:6px 10px;font-size:10px;color:#9ed8a8;margin-bottom:10px;line-height:1.5;">近期战绩：暂无对战记录</div><button class="primary-btn" id="btn-help-close">返回战场 (CLOSE)</button><button class="secondary-btn" id="btn-reset-career" style="font-size:11px;">重置战网生涯与勋章 (RESET CAREER)</button>
+    </div>
+    <div class="sc-modal" id="modal-objectives" style="display:none;max-height:84vh;overflow-y:auto;">
+      <div class="sc-logo-title" style="font-size:20px;">MISSION OBJECTIVES</div>
+      <div class="sc-logo-sub" id="obj-sub">ADJUTANT // 副官作战简报</div>
+      <div id="obj-list" class="obj-list"></div>
+      <div id="obj-status-bar" style="background:#050b08;border:1px solid #2b6636;padding:6px 10px;font-size:10.5px;color:#9ed8a8;margin-bottom:10px;text-align:left;line-height:1.5;"></div>
+      <button class="primary-btn" id="btn-obj-close">返回战场 (CLOSE / ESC)</button>
+    </div>
+    <div class="sc-modal" id="modal-log" style="display:none;max-height:84vh;overflow-y:auto;">
+      <div class="sc-logo-title" style="font-size:20px;">MESSAGE LOG</div>
+      <div class="sc-logo-sub" id="log-sub">战局通讯与事件历史 (F11)</div>
+      <div id="log-filters" style="display:flex;gap:4px;margin:0 0 6px;"><button type="button" class="mini-btn active" data-lflt="all">全部</button><button type="button" class="mini-btn" data-lflt="warn">警报</button><button type="button" class="mini-btn" data-lflt="radio">通讯</button><button type="button" class="mini-btn" data-lflt="err">异常</button></div>
+      <div id="log-list" class="log-list"></div>
+      <button class="primary-btn" id="btn-log-close">返回战场 (CLOSE / ESC)</button>
+      <button class="secondary-btn" id="btn-log-clear" style="font-size:11px;">清空本局日志 (CLEAR LOG)</button>
+    </div>
+    <div class="sc-modal" id="modal-menu" style="display:none;">
+      <div class="sc-logo-title" style="font-size:24px;">GAME MENU</div>
+      <div class="sc-logo-sub">STARCRAFT: BROOD WAR</div>
+      <button class="primary-btn" id="btn-menu-resume">继续游戏 (RESUME)</button>
+      <button class="secondary-btn" id="btn-menu-obj">任务目标与态势 (F9 OBJECTIVES)</button>
+      <button class="secondary-btn" id="btn-menu-log">消息历史日志 (F11 MESSAGE LOG)</button>
+      <button class="secondary-btn" id="btn-menu-help">战术图鉴与快捷键 (HELP / HOTKEYS)</button>
+      <button class="secondary-btn" id="btn-menu-assets">🎵 本地音频与精灵包 (LOCAL ASSETS)</button>
+      <button class="secondary-btn" id="btn-menu-bgm">背景音乐: 开 (TOGGLE BGM)</button><button class="secondary-btn" id="btn-menu-track">切换配乐风格: 跟随阵营 (TRACK)</button><button class="secondary-btn" id="btn-menu-voice">无线电语音: 开 (TOGGLE VOICE)</button><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;padding:4px 8px;background:#101822;border:1px solid #485e76;font-size:11px;color:#cde8ff;"><span>主音量:</span><input id="vol-slider" type="range" min="0" max="100" value="100" style="flex:1;accent-color:#48f848;"><span id="vol-val">100%</span></div><button class="secondary-btn" id="btn-menu-edge">鼠标贴边滚屏: 开 (EDGE SCROLL)</button><button class="secondary-btn" id="btn-menu-sandbox">开启单位测试沙盒 (UNIT TESTER)</button><button class="secondary-btn" id="btn-menu-save">保存当前战局 (F6 SAVE)</button><button class="secondary-btn" id="btn-menu-load">读取上次存档 (F7 LOAD)</button><button class="secondary-btn" id="btn-menu-restart">重新开始本局 (RESTART)</button>
+      <button class="secondary-btn" id="btn-menu-surrender">投降结算 (SURRENDER)</button>
+    </div>
+
+    <div class="sc-modal" id="modal-assets" style="display:none;max-height:84vh;overflow-y:auto;">
+      <div class="sc-logo-title" style="font-size:20px;">LOCAL ASSET LOADER</div>
+      <div class="sc-logo-sub">纯本机浏览器内存加载用户自有音频与精灵图 · 不上传 · 不分发</div>
+      <div id="assets-dropzone" style="margin:6px 0;padding:7px 10px;background:#07131e;border:1px dashed #3b7ea8;color:#9ed8ff;font-size:10.5px;text-align:center;line-height:1.45;transition:border-color 0.15s,background 0.15s;">
+        📥 <b>拖拽本机文件夹或多文件至此</b>（自动混合识别音频 .wav/.mp3/.ogg、四态精灵 .png、团队色遮罩 *_mask.png、肖像动画 *_portrait.png/.webm/.mp4 及 manifest/openpeon.json）
+        <div style="margin-top:4px;"><label class="mini-btn" style="cursor:pointer;display:inline-block;">📁 选择整套导出文件夹<input id="input-folder-assets" type="file" webkitdirectory multiple style="display:none;"></label></div>
+      </div>
+      <div id="assets-tabs" style="display:flex;gap:6px;margin:6px 0 8px;">
+        <button type="button" class="help-tab active" data-atab="audio">🎵 本地音频与语音 (49槽+多语音池)</button>
+        <button type="button" class="help-tab" data-atab="sprites">🎨 全兵种+建筑+特效 (68槽×4态)</button>
+        <button type="button" class="help-tab" data-atab="audit">📋 来源校验与提取指南</button>
+      </div>
+      <div id="original-audio-status" style="padding:6px 8px;margin-bottom:6px;background:#261212;border:1px solid #c85848;color:#ffb8a8;font-size:10.5px;line-height:1.45;">
+        ⚠ <b>原版音乐/音效状态：未完成、未验证</b>（已载入 0/49 核心槽、0 个本机音频；未载入槽位仅为占位提示音，不构成《星际争霸》原作复刻）。
+      </div>
+      <div style="margin-bottom:8px;display:flex;gap:6px;align-items:center;">
+        <label class="secondary-btn" style="flex:1;text-align:center;cursor:pointer;font-size:10.5px;padding:5px 8px;">📂 批量导入本机音频 (.wav/.mp3/.ogg + 可选 openpeon.json / manifest.json)<input id="input-batch-audio" type="file" multiple accept="audio/*,.json,application/json" style="display:none;"></label>
+      </div>
+      <div class="briefing-box" style="font-size:10.5px;line-height:1.5;margin-bottom:8px;">
+        说明：本工程<b>不包含且不分发</b>暴雪受版权保护的原版音频/精灵资产。仅在你从自有正版《星际争霸：母巢之战》客户端本机提取并载入后，游戏才会播放原版音频（纯浏览器内存，零上传）。
+      </div>
+      <div id="assets-mix-bar" style="display:flex;gap:12px;align-items:center;padding:6px 8px;margin-bottom:8px;background:#09141d;border:1px solid #2b4e68;font-size:10.5px;"><label style="flex:1;display:flex;align-items:center;gap:6px;color:#a8e4ff;">BGM <input id="slider-bgm-vol" type="range" min="0" max="100" value="65" style="flex:1;"> <span id="val-bgm-vol" style="min-width:30px;text-align:right;">65%</span></label><label style="flex:1;display:flex;align-items:center;gap:6px;color:#ffd888;">SFX <input id="slider-sfx-vol" type="range" min="0" max="100" value="90" style="flex:1;"> <span id="val-sfx-vol" style="min-width:30px;text-align:right;">90%</span></label></div>
+      <div id="assets-slot-list" style="display:flex;flex-direction:column;gap:5px;margin-bottom:10px;"></div>
+      <div id="assets-sprite-head" style="display:none;margin-bottom:8px;"><div id="original-sprite-status" style="padding:6px 8px;margin-bottom:6px;background:#261212;border:1px solid #c85848;color:#ffb8a8;font-size:10.5px;line-height:1.45;">⚠ <b>原版精灵与四态动画状态：未载入</b>（0/68 实体/特效槽、0/272 动画态；当前仍为程序化像素近似，非暴雪原版 .grp 精灵）。</div><div id="sprite-race-filters" style="display:flex;gap:4px;margin-bottom:6px;"><button type="button" class="mini-btn active" data-srace="all">全部 (68)</button><button type="button" class="mini-btn" data-srace="terran">人族 (14)</button><button type="button" class="mini-btn" data-srace="protoss">星灵 (14)</button><button type="button" class="mini-btn" data-srace="zerg">异虫 (14)</button><button type="button" class="mini-btn" data-srace="building">建筑 (18)</button><button type="button" class="mini-btn" data-srace="vfx">特效 (8)</button></div><div id="sprite-preview-bar" style="display:none;align-items:center;gap:8px;padding:5px 8px;margin-bottom:6px;background:#08131d;border:1px solid #386484;"><canvas id="sprite-preview-canvas" width="64" height="64" style="width:64px;height:64px;background:#04090e;border:1px solid #2b4e68;image-rendering:pixelated;"></canvas><div id="sprite-preview-info" style="flex:1;font-size:10px;color:#bde6ff;line-height:1.45;">选择已载入的精灵槽以预览切帧与锚点</div></div><label class="secondary-btn" style="display:block;text-align:center;cursor:pointer;font-size:10.5px;padding:5px 8px;">📂 批量导入全兵种精灵 PNG（支持 *_idle / *_walk / *_attack / *_death 多帧条带或 8/16 向网格 + manifest.json）<input id="input-batch-sprites" type="file" multiple accept="image/png,image/webp,.json,application/json" style="display:none;"></label></div>
+      <div id="assets-sprite-list" style="display:none;flex-direction:column;gap:5px;margin-bottom:10px;"></div>
+      <div id="assets-audit-panel" style="display:none;margin-bottom:10px;">
+        <div id="assets-audit-summary" style="padding:6px 8px;margin-bottom:6px;background:#0b1722;border:1px solid #386484;color:#c8e8ff;font-size:10.5px;line-height:1.5;">尚未载入任何本机原版文件。</div>
+        <div style="display:flex;gap:6px;margin-bottom:8px;">
+          <label style="display:flex;align-items:center;gap:5px;font-size:10px;color:#b8e8ff;padding:0 6px;border:1px solid #2b4e68;background:#08141e;cursor:pointer;"><input type="checkbox" id="chk-assets-idb" checked> 本机 IndexedDB 缓存</label><button type="button" class="secondary-btn" id="btn-assets-export-audit" style="flex:1;font-size:10.5px;padding:5px 8px;">💾 导出校验清单 (.json)</button><button type="button" class="secondary-btn" id="btn-assets-export-manifest" style="flex:1;font-size:10.5px;padding:5px 8px;">📄 导出 manifest 模板 (.json)</button>
+        </div>
+        <div class="briefing-box" style="font-size:10px;line-height:1.55;margin-bottom:8px;">
+          <b>本机正版提取与合规说明：</b><br>
+          1) 使用 <code>blizzard-casc-extractor</code> 等开源工具从您自有正版 StarCraft / Remastered 本机目录提取 CASC/MPQ 音频与 <code>.grp</code>。<br>
+          2) 使用 <code>broodwar-live/assets-pipeline</code> 等离线管线将 <code>.grp</code> 转为水平序列帧 PNG（命名示例：<code>marine_idle.png</code> / <code>marine_walk.png</code> / <code>marine_attack.png</code> / <code>marine_death.png</code>）。<br>
+          3) 第三方音效站/合集（含 <code>starcraft-soundboard</code>）音频版权归 Blizzard，仅可作命名对照，绝不内置；社区语音包（如 <code>PeonPing/og-packs</code>）仅覆盖少量人族语音且不含完整 BGM/战斗音效。
+        </div>
+        <div id="assets-audit-list" style="display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto;"></div>
+      </div>
+      <button class="primary-btn" id="btn-assets-close">返回战场 (CLOSE)</button>
+      <button class="secondary-btn" id="btn-assets-clear" style="font-size:11px;">恢复全部程序化默认音频与精灵 (RESET LOCAL ASSETS)</button>
+    </div>
+
+    <div class="sc-modal" id="modal-end" style="display:none;">
+      <div class="sc-logo-title" id="end-title">VICTORY</div>
+      <div class="sc-logo-sub" id="end-sub">异虫威胁已清除</div>
+      <div id="score-tabs" role="tablist" aria-label="战后结算分类"><button type="button" class="score-tab active" data-tab="overall" role="tab" aria-selected="true">总体 Overall</button><button type="button" class="score-tab" data-tab="units" role="tab" aria-selected="false">单位 Units</button><button type="button" class="score-tab" data-tab="structures" role="tab" aria-selected="false">建筑 Structures</button><button type="button" class="score-tab" data-tab="resources" role="tab" aria-selected="false">资源 Resources</button></div><div class="stats-grid" id="end-stats"></div><canvas id="end-graph" width="460" height="96" style="width:100%;height:96px;background:#050c08;border:1px solid #2b6636;margin-bottom:10px;display:block;image-rendering:pixelated;"></canvas>
+      <button class="primary-btn" id="btn-next-camp" style="display:none;background:linear-gradient(180deg,#245832,#12301a);border-color:#58f858;color:#9eff9e;">继续下一关 (NEXT MISSION)</button><button class="primary-btn" id="btn-restart">重试 / 再战 (RETRY)</button><button class="secondary-btn" id="btn-end-menu">返回主菜单 (MAIN MENU)</button><button class="secondary-btn" id="btn-copy-stats">复制战网战绩 (COPY REPORT)</button><button class="secondary-btn" id="btn-back-lobby">返回大厅切换阵营/战役 (LOBBY)</button>
+    </div>
+  </div>
+</div>
+
+<script src="./src/game.js"></script>
+</body>
+</html>
