@@ -1372,7 +1372,7 @@
     const mapH = G.mapViewportH || getMapViewportHeight();
     return Math.max(0, MAP_H - mapH);
   }
-  const EDGE_HUD_BLOCK_SELECTOR = '#console-shell, #cg-tabs, #cmd-panel, .cmd-btn, #minimap-frame, #minimap-canvas, #info-panel, #portrait-col, #top-left-bar, #top-bar, #obs-panel, #mission-hud, #sandbox-bar, #edge-diag-panel, #overlay-screen, .modal, button, input, select, textarea, a, [role="button"]';
+  const EDGE_HUD_BLOCK_SELECTOR = '#console-shell, #cg-tabs, #cmd-panel, .cmd-btn, #minimap-frame, #minimap-canvas, #info-panel, #portrait-col, #top-left-bar, #top-bar, #obs-panel, #mission-hud, #sandbox-bar, #edge-diag-panel, #overlay-screen, .modal, #cmd-tooltip, #cg-tooltip, #build-banner, #radio-sub, #alert-feed, #pause-banner, #cheat-bar, #nuke-banner, button, input, select, textarea, a, [role="button"]';
   function getEdgeScrollCandidate(mapH) {
     const sx = G.mouseScreen.x, sy = G.mouseScreen.y;
     const effMapH = Math.max(0, Number.isFinite(mapH) ? mapH : getMapViewportHeight());
@@ -10850,7 +10850,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-348',
+      version: 'local-350',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11035,10 +11035,72 @@
     const res = await importLocalAssetBatch(picked);
     addAlert(`🎨 本机精灵导入：精灵 ${res.spriteOk} · 队色遮罩 ${res.maskOk}（跳过 ${res.skipped}，纯本机 IndexedDB）`, (res.spriteOk + res.maskOk) > 0 ? 'ok' : 'warn');
   });
+  const SPRITE_COMPASS_32 = [
+    'N','NbE','NNE','NEbN','NE','NEbE','ENE','EbN',
+    'E','EbS','ESE','SEbE','SE','SEbS','SSE','SbE',
+    'S','SbW','SSW','SWbS','SW','SWbW','WSW','WbS',
+    'W','WbN','WNW','NWbW','NW','NWbN','NNW','NbW'
+  ];
+  function getSpritePreviewDirectionMapping(dir32, rowCount = 17) {
+    const d32 = ((Math.round(Number(dir32) || 0) % 32) + 32) % 32;
+    const rows = Math.max(1, Math.floor(Number(rowCount) || 1));
+    const angleRad = d32 * (Math.PI / 16) - Math.PI / 2;
+    const resolved = resolveSpriteSheetDirection(angleRad, rows);
+    return {
+      direction32: d32,
+      angleRad,
+      angleDeg: Number((d32 * 11.25).toFixed(2)),
+      compassLabel: SPRITE_COMPASS_32[d32] || 'N',
+      rowIdx: resolved.rowIdx,
+      mirrored: !!resolved.mirrored,
+      rowCount: rows
+    };
+  }
   let _spritePreviewTimer = null;
   let _spritePreviewDirection32 = 0;
   let _spritePreviewDrawFrame = null;
-  function previewLoadedSprite(unitKey) {
+  let _spritePreviewUnit = null;
+  let _spritePreviewState = null;
+  let _spritePreviewFrameIdx = 0;
+  let _spritePreviewPlaying = true;
+  let _spritePreviewLoopMode = 'loop';
+  let _spritePreviewIntervalMs = 83;
+  let _spritePreviewTeamIdx = 0;
+  function getSpritePreviewState() {
+    if (!_spritePreviewUnit || !ART_SHEET[_spritePreviewUnit]) return null;
+    const bundle = ART_SHEET[_spritePreviewUnit];
+    const states = Object.keys(bundle).filter(k => bundle[k] && bundle[k].img);
+    const sh = bundle[_spritePreviewState];
+    if (!sh) return null;
+    const map = getSpritePreviewDirectionMapping(_spritePreviewDirection32, sh.rows);
+    const prov = LOCAL_SPRITE_PROVENANCE[_spritePreviewUnit + ':' + _spritePreviewState] || null;
+    const isTestFixture = !!(prov && prov.isTestFixture);
+    const provenanceStatus = prov ? (prov.provenanceStatus || 'unverified_local') : 'unverified_local';
+    const tcColor = (typeof TEAM_COLORS !== 'undefined' && TEAM_COLORS[_spritePreviewTeamIdx]) ? TEAM_COLORS[_spritePreviewTeamIdx] : '#e83030';
+    return {
+      unitKey: _spritePreviewUnit,
+      state: _spritePreviewState,
+      states,
+      direction32: map.direction32,
+      compassLabel: map.compassLabel,
+      angleDeg: map.angleDeg,
+      rowIdx: map.rowIdx,
+      mirrored: map.mirrored,
+      frameIdx: _spritePreviewFrameIdx,
+      frames: Math.max(1, sh.frames || 1),
+      fps: Math.max(1, sh.fps || 12),
+      intervalMs: _spritePreviewIntervalMs,
+      loopMode: _spritePreviewLoopMode,
+      playing: _spritePreviewPlaying,
+      offsetX: Number.isFinite(sh.offsetX) ? sh.offsetX : 0,
+      offsetY: Number.isFinite(sh.offsetY) ? sh.offsetY : 0,
+      hasMask: !!sh.maskImg,
+      teamColor: tcColor,
+      isTestFixture,
+      provenanceStatus
+    };
+  }
+  function previewLoadedSprite(unitKey, stateOverride = null, opts = null) {
     const bar = document.getElementById('sprite-preview-bar');
     const cvs = document.getElementById('sprite-preview-canvas');
     const info = document.getElementById('sprite-preview-info');
@@ -11046,36 +11108,123 @@
     if (!bar || !cvs || !info || !bundle) return false;
     const states = Object.keys(bundle).filter(k => bundle[k] && bundle[k].img);
     if (states.length === 0) return false;
-    const st = bundle.walk ? 'walk' : (bundle.attack ? 'attack' : states[0]);
+    const st = (stateOverride && bundle[stateOverride] && bundle[stateOverride].img)
+      ? stateOverride
+      : (bundle.walk && bundle.walk.img ? 'walk' : (bundle.attack && bundle.attack.img ? 'attack' : states[0]));
     const sh = bundle[st];
+    const prov = LOCAL_SPRITE_PROVENANCE[unitKey + ':' + st] || null;
+    const isTestFixture = !!(prov && prov.isTestFixture);
+    const provenanceStatus = prov ? (prov.provenanceStatus || 'unverified_local') : 'unverified_local';
+    const preserveDirection = !!(opts && opts.preserveDirection);
+    if (!preserveDirection && _spritePreviewUnit !== unitKey) {
+      _spritePreviewDirection32 = 0;
+    } else if (opts && opts.preserveDirection === false) {
+      _spritePreviewDirection32 = 0;
+    } else if (_spritePreviewUnit === null) {
+      _spritePreviewDirection32 = 0;
+    }
+    _spritePreviewUnit = unitKey;
+    _spritePreviewState = st;
+    _spritePreviewFrameIdx = 0;
+    _spritePreviewLoopMode = (st === 'death') ? 'once' : 'loop';
+    _spritePreviewPlaying = (opts && typeof opts.playing === 'boolean') ? opts.playing : true;
+    const totalFrames = Math.max(1, sh.frames || 1);
+    const fps = Math.max(1, sh.fps || 12);
+    _spritePreviewIntervalMs = Math.max(40, Math.round(1000 / fps));
     bar.style.display = 'flex';
-    _spritePreviewDirection32 = 0;
-    if (_spritePreviewTimer) clearInterval(_spritePreviewTimer);
-    let f = 0;
-    const drawFrame = () => {
+    if (_spritePreviewTimer) { clearInterval(_spritePreviewTimer); _spritePreviewTimer = null; }
+    const renderCurrentFrame = () => {
       const ctxP = cvs.getContext('2d');
       if (!ctxP) return;
       ctxP.clearRect(0, 0, cvs.width, cvs.height);
       const fit = Math.min(56 / Math.max(1, sh.fw), 56 / Math.max(1, sh.fh), sh.scale || 1);
       const dw = Math.max(1, Math.round(sh.fw * fit));
       const dh = Math.max(1, Math.round(sh.fh * fit));
-      const angle = _spritePreviewDirection32 * (Math.PI / 16) - Math.PI / 2;
-      const direction = resolveSpriteSheetDirection(angle, sh.rows);
-      info.innerHTML = '<b>' + unitKey + '[' + st + ']</b> · ' + sh.frames + '帧 × ' + sh.rows + '行 · ' + sh.fw + '×' + sh.fh + 'px · fps=' + (sh.fps || 12) + '<br>方向 ' + (_spritePreviewDirection32 + 1) + '/32 · 图集第 ' + (direction.rowIdx + 1) + '/' + sh.rows + ' 行 · ' + (direction.mirrored ? '水平镜像' : '原向') + '<br><span style="color:#78d8ff;">已载入态：' + states.join(', ') + '</span>';
+      const ox = Number.isFinite(sh.offsetX) ? sh.offsetX : 0;
+      const oy = Number.isFinite(sh.offsetY) ? sh.offsetY : 0;
+      const dx = Math.floor((cvs.width - dw) / 2 + ox * fit);
+      const dy = Math.floor((cvs.height - dh) / 2 + oy * fit);
+      const frameIdx = Math.max(0, Math.min(totalFrames - 1, _spritePreviewFrameIdx));
+      const dirMap = getSpritePreviewDirectionMapping(_spritePreviewDirection32, sh.rows);
+      const rangeEl = document.getElementById('sprite-preview-dir-range');
+      if (rangeEl) rangeEl.value = String(dirMap.direction32);
+      const playBtn = document.getElementById('sprite-preview-play');
+      if (playBtn) playBtn.textContent = _spritePreviewPlaying ? '⏸' : '▶';
+      const badgeHtml = isTestFixture
+        ? ' <span style="color:#ffd060;">[⚠ 测试夹具 (非原版 .grp)]</span>'
+        : ' <span style="color:#9ad2ff;">[' + escapeHtml(provenanceStatus) + ']</span>';
+      const maskLabel = sh.maskImg ? '含队色遮罩' : '无遮罩';
+      const loopLabel = _spritePreviewLoopMode === 'once' ? '单次定格' : '循环';
+      info.innerHTML = '<b>' + escapeHtml(unitKey) + '[' + escapeHtml(st) + ']</b>' + badgeHtml
+        + ' · 帧 ' + (frameIdx + 1) + '/' + escapeHtml(String(totalFrames)) + ' (' + loopLabel + ')'
+        + ' · ' + escapeHtml(String(sh.rows)) + '行 · ' + escapeHtml(String(sh.fw)) + '×' + escapeHtml(String(sh.fh)) + 'px'
+        + ' · fps=' + escapeHtml(String(fps)) + ' (' + _spritePreviewIntervalMs + 'ms)'
+        + ' · 锚点(' + escapeHtml(String(ox)) + ',' + escapeHtml(String(oy)) + ') · ' + maskLabel
+        + '<br>方向 ' + (dirMap.direction32 + 1) + '/32 (' + escapeHtml(dirMap.compassLabel) + ' · ' + dirMap.angleDeg + '°) → 图集第 ' + (dirMap.rowIdx + 1) + '/' + escapeHtml(String(sh.rows)) + ' 行 · ' + (dirMap.mirrored ? '水平镜像' : '原向')
+        + '<br><span style="color:#78d8ff;">已载入态：' + escapeHtml(states.join(', ')) + '</span>';
       ctxP.save();
-      if (direction.mirrored) { ctxP.translate(cvs.width, 0); ctxP.scale(-1, 1); }
-      ctxP.drawImage(sh.img, (f % Math.max(1, sh.frames)) * sh.fw, direction.rowIdx * sh.fh, sh.fw, sh.fh, Math.floor((64 - dw) / 2), Math.floor((64 - dh) / 2), dw, dh);
+      if (dirMap.mirrored) { ctxP.translate(cvs.width, 0); ctxP.scale(-1, 1); }
+      ctxP.drawImage(sh.img, frameIdx * sh.fw, dirMap.rowIdx * sh.fh, sh.fw, sh.fh, dx, dy, dw, dh);
+      if (sh.maskImg && typeof getTeamColorMaskCanvas === 'function') {
+        const tcColor = (typeof TEAM_COLORS !== 'undefined' && TEAM_COLORS[_spritePreviewTeamIdx]) ? TEAM_COLORS[_spritePreviewTeamIdx] : '#e83030';
+        const tcCvs = getTeamColorMaskCanvas(sh.maskImg, frameIdx * sh.fw, dirMap.rowIdx * sh.fh, sh.fw, sh.fh, tcColor);
+        if (tcCvs) ctxP.drawImage(tcCvs, 0, 0, sh.fw, sh.fh, dx, dy, dw, dh);
+      }
       ctxP.restore();
-      f++;
     };
-    _spritePreviewDrawFrame = drawFrame;
-    drawFrame();
-    _spritePreviewTimer = setInterval(drawFrame, Math.max(60, Math.round(1000 / Math.max(1, sh.fps || 12))));
-    return true;
+    const tickFrame = () => {
+      if (!_spritePreviewPlaying) return;
+      if (_spritePreviewLoopMode === 'once') {
+        if (_spritePreviewFrameIdx < totalFrames - 1) _spritePreviewFrameIdx++;
+      } else {
+        _spritePreviewFrameIdx = (_spritePreviewFrameIdx + 1) % totalFrames;
+      }
+      renderCurrentFrame();
+    };
+    _spritePreviewDrawFrame = renderCurrentFrame;
+    renderCurrentFrame();
+    _spritePreviewTimer = setInterval(tickFrame, _spritePreviewIntervalMs);
+    return getSpritePreviewState();
+  }
+  function setSpritePreviewDirection(dir32) {
+    _spritePreviewDirection32 = ((Math.round(Number(dir32) || 0) % 32) + 32) % 32;
+    if (_spritePreviewDrawFrame) _spritePreviewDrawFrame();
+    return getSpritePreviewState();
   }
   function changeSpritePreviewDirection(delta) {
-    _spritePreviewDirection32 = (_spritePreviewDirection32 + delta + 32) % 32;
+    return setSpritePreviewDirection(_spritePreviewDirection32 + (Number(delta) || 0));
+  }
+  function stepSpritePreviewFrame(delta = 1) {
+    const st = getSpritePreviewState();
+    if (!st) return false;
+    const total = Math.max(1, st.frames);
+    const step = Number(delta) || 1;
+    if (_spritePreviewLoopMode === 'once') {
+      _spritePreviewFrameIdx = Math.max(0, Math.min(total - 1, _spritePreviewFrameIdx + step));
+    } else {
+      _spritePreviewFrameIdx = ((_spritePreviewFrameIdx + step) % total + total) % total;
+    }
     if (_spritePreviewDrawFrame) _spritePreviewDrawFrame();
+    return getSpritePreviewState();
+  }
+  function toggleSpritePreviewPlay() {
+    if (!_spritePreviewUnit) return false;
+    _spritePreviewPlaying = !_spritePreviewPlaying;
+    if (_spritePreviewPlaying && _spritePreviewLoopMode === 'once') {
+      const st = getSpritePreviewState();
+      if (st && _spritePreviewFrameIdx >= st.frames - 1) _spritePreviewFrameIdx = 0;
+    }
+    if (_spritePreviewDrawFrame) _spritePreviewDrawFrame();
+    return getSpritePreviewState();
+  }
+  function cycleSpritePreviewState(delta = 1) {
+    if (!_spritePreviewUnit || !ART_SHEET[_spritePreviewUnit]) return false;
+    const bundle = ART_SHEET[_spritePreviewUnit];
+    const states = Object.keys(bundle).filter(k => bundle[k] && bundle[k].img);
+    if (states.length === 0) return false;
+    const idx = Math.max(0, states.indexOf(_spritePreviewState));
+    const nextState = states[(idx + delta + states.length) % states.length];
+    return previewLoadedSprite(_spritePreviewUnit, nextState, { preserveDirection: true, playing: _spritePreviewPlaying });
   }
   document.getElementById('sprite-preview-dir-prev')?.addEventListener('click', () => {
     SFX.click(); changeSpritePreviewDirection(-1);
@@ -11083,10 +11232,27 @@
   document.getElementById('sprite-preview-dir-next')?.addEventListener('click', () => {
     SFX.click(); changeSpritePreviewDirection(1);
   });
+  document.getElementById('sprite-preview-dir-range')?.addEventListener('input', ev => {
+    setSpritePreviewDirection(Number(ev.target.value));
+  });
+  document.getElementById('sprite-preview-play')?.addEventListener('click', () => {
+    SFX.click(); toggleSpritePreviewPlay();
+  });
+  document.getElementById('sprite-preview-frame-next')?.addEventListener('click', () => {
+    SFX.click();
+    if (_spritePreviewPlaying) toggleSpritePreviewPlay();
+    stepSpritePreviewFrame(1);
+  });
+  document.getElementById('sprite-preview-state-next')?.addEventListener('click', () => {
+    SFX.click(); cycleSpritePreviewState(1);
+  });
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-330',
+      version: 'local-350',
+      sourceUrl: '',
+      rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
+      license: 'unverified_local',
       note: '仅用于映射用户本机合法提取的正版 StarCraft / Remastered 文件，严禁随项目分发版权资产。',
       audio: {
         slots: {
@@ -11100,10 +11266,11 @@
         }
       },
       sprites: [
-        { unit: 'marine', state: 'idle', file: 'marine_idle.png', frames: 2, directions: 8, fps: 8, scale: 1.0, offsetX: 0, offsetY: 0 },
+        { unit: 'marine', state: 'idle', file: 'marine_idle.png', frames: 2, directions: 17, fps: 8, scale: 1.0, offsetX: 0, offsetY: 0 },
         { unit: 'marine', state: 'walk', file: 'marine_walk_17dir.png', frames: 8, directions: 17, fps: 14, scale: 1.0, offsetX: 0, offsetY: 0 },
-        { unit: 'marine', state: 'attack', file: 'marine_attack.png', frames: 4, directions: 8, fps: 16, scale: 1.0, offsetX: 0, offsetY: 0 },
-        { unit: 'marine', state: 'death', file: 'marine_death.png', frames: 6, directions: 1, fps: 12, scale: 1.0, offsetX: 0, offsetY: 0 },
+        { unit: 'marine', state: 'walk', file: 'marine_walk_mask_17dir.png', frames: 8, directions: 17, fps: 14, scale: 1.0, offsetX: 0, offsetY: 0, isMask: true },
+        { unit: 'marine', state: 'attack', file: 'marine_attack.png', frames: 4, directions: 17, fps: 16, scale: 1.0, offsetX: 0, offsetY: 0 },
+        { unit: 'marine', state: 'death', file: 'marine_death.png', frames: 6, directions: 17, fps: 12, scale: 1.0, offsetX: 0, offsetY: 0 },
         { unit: 'cc', state: 'idle', file: 'command_center_idle.png', frames: 2, directions: 1, fps: 6, scale: 1.0, offsetX: 0, offsetY: 0 },
         { unit: 'vfx_missile', state: 'default', file: 'vfx_missile.png', frames: 4, directions: 1, fps: 16, scale: 1.0, offsetX: 0, offsetY: 0 }
       ]
@@ -11116,7 +11283,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local330.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local350.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');
