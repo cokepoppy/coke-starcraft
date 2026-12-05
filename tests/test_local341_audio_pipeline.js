@@ -148,7 +148,7 @@ function makeFixtureAudio(name) {
 
   // 6. Audit report: version === local-341, category breakdown present, SHA-256 digest & isTestFixture recorded, never claims Blizzard original
   const rep = T.getLocalAssetAuditReport();
-  assert.strictEqual(rep.version, 'local-359', `Audit report version must be local-341, got ${rep.version}`);
+  assert.strictEqual(rep.version, 'local-361', `Audit report version must be local-341, got ${rep.version}`);
   assert(rep.audioByCategory && rep.audioByCategory.bgm && rep.audioByCategory.weaponSfx && rep.audioByCategory.uiSfx, 'Audit report must expose audioByCategory');
   assert.strictEqual(rep.audioByCategory.bgm.loaded, 1);
   assert.strictEqual(rep.audioByCategory.weaponSfx.loaded, 1);

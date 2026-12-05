@@ -55,9 +55,9 @@ for (const tf of allFiles.filter(f => f.includes(path.sep + 'tests' + path.sep) 
   assert(!txt.includes('/' + 'working_dir/'), `Hardcoded sandbox path leaked into ${path.basename(tf)}`);
 }
 
-// Verify local-359 version string & Codex local-350 real Chrome note in docs/progress.md
+// Verify local-361 version string & Codex local-350 real Chrome note in docs/progress.md
 const gameJs = fs.readFileSync(path.join(repoRoot, 'src/game.js'), 'utf8');
-assert(gameJs.includes("version: 'local-359'"), 'src/game.js must carry version local-359');
+assert(gameJs.includes("version: 'local-361'"), 'src/game.js must carry version local-361');
 const prog = fs.readFileSync(path.join(repoRoot, 'docs/progress.md'), 'utf8');
 assert(prog.includes('Ixchelt') && prog.includes('local-350') && prog.includes('8/18'), 'docs/progress.md must preserve local-350 real Ixchelt Chrome evidence');
 

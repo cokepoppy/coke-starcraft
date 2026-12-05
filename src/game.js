@@ -652,10 +652,12 @@
     },
     burrow() { if (this.playCustom('burrow', 0.8)) { this._record('burrow', 240, true); return; } this.noise(0.22, 0.09, 680); this.tone(180, 0.18, 'triangle', 0.06, 75); },
     victoryFanfare() {
+      if (this.playCustom('victory', 0.85)) { this._record('victory', 800, true); return; }
       [523.3, 659.3, 784.0, 1046.5].forEach((f, i) => this.tone(f, 0.32, 'triangle', 0.09, f, i * 0.12));
       this.tone(1046.5, 0.7, 'sawtooth', 0.05, 1046.5, 0.48);
     },
     defeatFanfare() {
+      if (this.playCustom('defeat', 0.85)) { this._record('defeat', 800, true); return; }
       [392.0, 349.2, 311.1, 261.6].forEach((f, i) => this.tone(f, 0.36, 'sawtooth', 0.07, f * 0.96, i * 0.18));
     },
     stepBgm() {
@@ -703,7 +705,7 @@
       if (this.bgmTimer) clearInterval(this.bgmTimer);
       this.bgmTimer = setInterval(() => { this.stepBgm(); }, 240);
     },
-    stopBgm() { if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } this.stopAllPlayback(false); }
+    stopBgm() { if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } this.stopPreviewAudio(); if (this.customBgmAudio) { try { this.customBgmAudio.pause(); } catch (_) {} } }
   };
 
   /* ============================================================
@@ -3970,7 +3972,7 @@
   }
 
   function finishMatch(victory) {
-    G.running = false; G.paused = false; syncPauseBanner(); SFX.stopBgm();
+    G.running = false; G.paused = false; syncPauseBanner(); SFX.stopBgm(); SFX.stopAllPlayback(false);
     if (victory) { SFX.victoryFanfare(); SFX.speak('Victory'); for (let f = 0; f < 5; f++) spawnExplosion(G.camX + G.viewW * (0.2 + f * 0.15), G.camY + G.viewH * 0.35, 22, f % 2 === 0 ? '#58f4ff' : '#ffe048'); for (let f = 0; f < 3; f++) G.ripples.push({ x: G.camX + G.viewW * (0.25 + f * 0.25), y: G.camY + G.viewH * 0.35, t: 0, maxT: 1.1, color: f === 1 ? '#ffe048' : '#58f4ff', maxR: 95 }); } else { SFX.defeatFanfare(); SFX.speak('Defeat'); }
     document.getElementById('modal-start').style.display = 'none';
     document.getElementById('modal-menu').style.display = 'none';
@@ -11086,7 +11088,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-359',
+      version: 'local-361',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11485,7 +11487,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-359',
+      version: 'local-361',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11519,7 +11521,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local359.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local361.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');
