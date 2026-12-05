@@ -517,9 +517,30 @@
   - **Real Host Chrome (`local-365`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome `isTrusted=true` gestures, physical mouse hover `isTrusted=true && buttons=0`, DevTools console, visual rendering, and real speaker output remain **UNVERIFIED**).
   - **Overall Replication Goal**: Remains **in progress (< 100%)**.
 
-## Codex Independent Verification (local-365, 2026-12-06)
-- Downloaded ZIP SHA-256 matched 0cbd9fea8192d5c8bc6250e902d34bbc633677aa5998eb14f093e35ced3d0e34; 45 entries, ZIP CRC passed, no audio or original game media binaries.
-- Reproduced the new static-copy test failure against the unmodified local-364 extraction: the initial #original-audio-status still claimed 占位提示音 and showed 0/49.
-- On the clean local-365 extraction, node --check src/game.js passed; node tests/run_all.js passed 35/35 exported runs plus BOOT_SMOKE=PASS, both without audio variables and with the existing CC-BY-NC-4.0 CESP archive.
-- Reviewed the local-364 to local-365 source diff and regression test: the initial banner now matches the silent runtime state, and the test uses only test_fixture_non_original fixtures for building animation/state checks.
-- Real host Chrome interaction, physical hover, DevTools console, and audible output remain UNVERIFIED. No original audio was uploaded or bundled.
+## local-366 (2026-12-05, based on `local-365`)
+- **Restorable Baseline**: `repo_backup_local365/` (exact copy of `local-365`, `CokeStarCraft-main-local-365.zip` SHA-256 `0cbd9fea8192d5c8bc6250e902d34bbc633677aa5998eb14f093e35ced3d0e34`, 45 files, 0 forbidden media). All prior baselines (`baseline/v329.html`, `repo_0703f67/`, `repo_backup_edge1/`, `repo_backup_local331/`..`repo_backup_local365/`) preserved untouched.
+- **CESP Community Voice Unit Selection/Command Feedback & Edge-Scroll/Minimap Interaction Fixes (`src/game.js`)**:
+  - **Root Causes Reproduced Failing-First on Unmodified `local-365`** (tested with real 116-clip CC-BY-NC-4.0 `StarCraftCommunityVoices-for-Gemini-20261205.zip` via `CESP_ZIP_PATH`, 0 audio bytes bundled):
+    1. Single-clicking a player unit on the map (`canvas` `pointerup`) never called `playRadioQuote(clicked)`, so imported CESP community unit voices (`scv`, `firebat`, `medic`, `tank`, `vessel`, `battlecruiser`) were never requested on single-click selection (`calls=[{"key":"click","res":false}]`).
+    2. `SFX._lastOrderVoiceTs` initialized to `0` suppressed the first `SFX.order()` unit voice when `performance.now() < 1100`.
+    3. Active keyboard arrow-key panning did not suppress opposing-edge mouse edge-scroll, allowing cursor resting on the opposite edge to fight/cancel arrow-key panning.
+    4. Clicking `#minimap-canvas` (`handleMinimap`) did not dismiss active `#cmd-tooltip` / `#cg-tooltip` or clear armed `G.edgeScrollCandidate` / `G.edgeScrollSince` / `G.edgeScrollArmed`.
+  - **Fixes**:
+    - Wired `if (clicked.team === TEAM_PLAYER && !clicked.def.isBuilding) playRadioQuote(clicked);` into `canvas` `pointerup` single-click selection and initialized `SFX._lastOrderVoiceTs = -2000`.
+    - Added `_keyPanning` suppression to `_canEdge` (`blockedBy: 'key-pan'`) in `updateSimulation()`.
+    - Called `hideHudTooltips()` and reset `G.edgeScrollCandidate`/`G.edgeScrollSince`/`G.edgeScrollArmed` in `handleMinimap()`.
+  - **New Regression Test**: `tests/test_local366_cesp_voice_selection_and_edge_interaction.js` verifying every CESP pack (`sc_scv`, `sc_firebat`, `sc_medic`, `sc_tank`, `sc_vessel`, `sc_battlecruiser`, `sc_terran`, `sc_kerrigan`) stays strictly in `voice_*` slots with `CC-BY-NC-4.0` provenance and 0 cross-slot into BGM/weapon/UI SFX, confirms single-click selection + command feedback request matching unit voice slots, and verifies keyboard-pan edge suppression + minimap tooltip/edge cleanup.
+- **Audio & Original Asset Boundary**:
+  - Zero MP3/WAV/OGG/GRP/SMK files bundled into Canvas HTML, source ZIP, or Git; IndexedDB untouched; `SFX.allowSynthFallback = false`.
+  - Original Blizzard Terran/Protoss/Zerg BGM, weapon/combat SFX, UI SFX, remaining unit voices, and `.grp`/`.smk` sprites/portraits remain missing (`verifiedOriginalAudioRecords = 0`, `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`).
+- **Verification Scope (Strict Separation)**:
+  - **Node `vm` Unit-Test & Synthetic Harness (NOT real Chrome / NOT real speaker output / NOT physical hover)**: `node --check src/game.js` PASS; `tests/test_local366_cesp_voice_selection_and_edge_interaction.js` failed on unmodified `local-365` (`Single-clicking scv on map must request imported voice_scv_* slot`) and PASS after fix; `node tests/run_all.js` passed all 36 exported test runs (`test_local366`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke BOTH without audio env vars AND with `CESP_ZIP_PATH` (`CC-BY-NC-4.0`), plus clean `/tmp` unzip execution; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
+  - **Real Host Chrome (`local-366`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome `isTrusted=true` gestures, physical mouse hover `isTrusted=true && buttons=0`, DevTools console, visual rendering, and real speaker output remain **UNVERIFIED**).
+  - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
+## Codex Independent Verification (local-366, 2026-12-06)
+- Downloaded `CokeStarCraft-main-local-366.zip` from the active Gemini conversation and independently verified SHA-256 `49ddb2ad1e8522178f5793c00898684a816144d5f168031ac8d7bf2a9a70e944`, 965,337 bytes, 46 entries, ZIP CRC PASS, and zero bundled MP3/WAV/OGG/FLAC/OPUS/MIDI/GRP/SMK files.
+- Reviewed the local-365 → local-366 source diff: only `src/game.js`, `index.html`, `docs/progress.md`, and the new `tests/test_local366_cesp_voice_selection_and_edge_interaction.js` changed. No blocker found in the added selection voice, arrow-key pan, or minimap cleanup logic.
+- Independently ran `node --check src/game.js` and `node tests/run_all.js` in the clean extraction: 36/36 exported runs PASS plus `BOOT_SMOKE=PASS`, both with no audio environment variables and with the local CC-BY-NC-4.0 CESP archive.
+- Copied the local-366 regression test into a clean local-365 extraction and reproduced the reported pre-fix failure (`Single-clicking scv on map must request imported voice_scv_* slot`); the same test passes on local-366. The test uses mocked decoded buffers, so it verifies metadata mapping and call routing, not real MP3 decoding or audible output.
+- Real host Chrome, physical pointer hover, and speaker audibility remain **UNVERIFIED**. Original Blizzard BGM, weapon/UI SFX, sprites, and portraits remain missing; goal remains **in progress (< 100%)**.

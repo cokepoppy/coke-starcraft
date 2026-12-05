@@ -547,7 +547,7 @@
       src.start();
     },
     click() { this.uiClick(); },
-    _lastOrderVoiceTs: 0,
+    _lastOrderVoiceTs: -2000,
     order() {
       if (this.playCustom('order', 0.65)) this._record('order', 80, true);
       else this.tone(540, 0.05, 'triangle', 0.05, 780);
@@ -2471,10 +2471,15 @@
     }
 
     const panSpd = 600 * dt;
-    if (G.keys['ArrowLeft'] || G.keys['KeyJ']) G.camX -= panSpd;
-    if (G.keys['ArrowRight'] || G.keys['KeyL'] || G.keys['KeyD']) G.camX += panSpd;
-    if (G.keys['ArrowUp'] || G.keys['KeyI'] || G.keys['KeyW']) G.camY -= panSpd;
-    if (G.keys['ArrowDown'] || G.keys['KeyK']) G.camY += panSpd;
+    const _keyPanLeft = !!(G.keys['ArrowLeft'] || G.keys['KeyJ']);
+    const _keyPanRight = !!(G.keys['ArrowRight'] || G.keys['KeyL'] || G.keys['KeyD']);
+    const _keyPanUp = !!(G.keys['ArrowUp'] || G.keys['KeyI'] || G.keys['KeyW']);
+    const _keyPanDown = !!(G.keys['ArrowDown'] || G.keys['KeyK']);
+    const _keyPanning = _keyPanLeft || _keyPanRight || _keyPanUp || _keyPanDown;
+    if (_keyPanLeft) G.camX -= panSpd;
+    if (_keyPanRight) G.camX += panSpd;
+    if (_keyPanUp) G.camY -= panSpd;
+    if (_keyPanDown) G.camY += panSpd;
     const _ovEl = document.getElementById('overlay-screen');
     const _modalOpen = !!(_ovEl && _ovEl.classList && !_ovEl.classList.contains('hidden')) ||
       ['modal-start', 'modal-menu', 'modal-end', 'modal-help', 'modal-objectives', 'modal-log', 'modal-assets'].some(id => {
@@ -2485,7 +2490,7 @@
     const _inputFocused = (_aeTag === 'INPUT' || _aeTag === 'TEXTAREA' || _aeTag === 'SELECT');
     const _mapViewH = G.mapViewportH = getMapViewportHeight();
     let _edx = 0, _edy = 0;
-    const _canEdge = !!(G.edgeScroll && G.running && !G.paused && !_modalOpen && !_cheatOpen && !_inputFocused && !G.drag.active && !G.miniDragging && G.mouseInViewport);
+    const _canEdge = !!(G.edgeScroll && G.running && !G.paused && !_modalOpen && !_cheatOpen && !_inputFocused && !_keyPanning && !G.drag.active && !G.miniDragging && G.mouseInViewport);
     const _candidate = _canEdge ? getEdgeScrollCandidate(_mapViewH) : null;
     const _candidateKey = _candidate ? `${_candidate.dx},${_candidate.dy}` : '';
     const _edgeNow = performance.now();
@@ -2520,7 +2525,7 @@
       const _maxCamY = Math.max(0, MAP_H - _mapViewH);
       const _scX = _cr.width ? Number((G.viewW / _cr.width).toFixed(3)) : 1;
       const _scY = _cr.height ? Number((G.viewH / _cr.height).toFixed(3)) : 1;
-      const _blockedBy = !G.edgeScroll ? 'disabled' : !G.running ? 'not-running' : G.paused ? 'paused' : _modalOpen ? 'modal' : _cheatOpen ? 'cheat-bar' : _inputFocused ? 'input-focus' : G.drag.active ? 'drag' : G.miniDragging ? 'minimap-drag' : !G.mouseInViewport ? 'outside-viewport' : !_candidate ? 'interior-or-hud-ctrl' : 'none';
+      const _blockedBy = !G.edgeScroll ? 'disabled' : !G.running ? 'not-running' : G.paused ? 'paused' : _modalOpen ? 'modal' : _cheatOpen ? 'cheat-bar' : _inputFocused ? 'input-focus' : _keyPanning ? 'key-pan' : G.drag.active ? 'drag' : G.miniDragging ? 'minimap-drag' : !G.mouseInViewport ? 'outside-viewport' : !_candidate ? 'interior-or-hud-ctrl' : 'none';
       window.__SC_EDGE_DIAG__ = {
         edgeScroll: !!G.edgeScroll, canEdge: _canEdge, blockedBy: _blockedBy,
         modalOpen: _modalOpen, inputFocused: _inputFocused,
@@ -9369,7 +9374,7 @@
         else if (G.selectedIds.size < 12) G.selectedIds.add(clicked.id);
       } else G.selectedIds = new Set([clicked.id]);
       G.selectedResId = null; G.lastClick = { time: now, id: clicked.id };
-      G.buildSubMenu = false; G.portraitTalk = 0.6; SFX.click(); recordAction(); refreshHud();
+      G.buildSubMenu = false; G.portraitTalk = 0.6; SFX.click(); if (clicked.team === TEAM_PLAYER && !clicked.def.isBuilding) playRadioQuote(clicked); recordAction(); refreshHud();
     } else if (e.pointerType !== 'touch') {
       G.selectedIds.clear(); G.buildSubMenu = false;
       const hitRes = G.resources.find(r => r.amount > 0 && isVisibleAt(r.x, r.y) && dist(p.wx, p.wy, r.x, r.y) <= r.r + 12);
@@ -9382,6 +9387,8 @@
   // Minimap
   let miniDrag = false;
   function handleMinimap(e) {
+    hideHudTooltips();
+    G.edgeScrollCandidate = ''; G.edgeScrollSince = 0; G.edgeScrollArmed = false;
     const rect = miniCanvas.getBoundingClientRect();
     const rx = clamp((e.clientX - rect.left) / rect.width, 0, 1);
     const ry = clamp((e.clientY - rect.top) / rect.height, 0, 1);
@@ -11135,7 +11142,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-365',
+      version: 'local-366',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11534,7 +11541,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-365',
+      version: 'local-366',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
