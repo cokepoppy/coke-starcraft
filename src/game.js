@@ -152,6 +152,7 @@
     },
     async loadLocalAudioFile(slotKey, file, sourceType = 'user_local_file', extraMeta = null) {
       if (!slotKey || !file) return false;
+      if ((sourceType === 'user_local_cesp_manifest' || sourceType === 'user_local_cesp_folder') && !String(slotKey).startsWith('voice_')) return false;
       this.unlock();
       let ab = null;
       let digest = 'unhashed';
@@ -162,16 +163,32 @@
         }
       } catch (_) {}
       const relPath = String((extraMeta && extraMeta.relPath) || file.webkitRelativePath || file._relPath || file.name || '').replace(/\\/g, '/');
+      const _cleanMeta = (v) => { const s = String(v || '').trim(); return s ? s : '未核验'; };
+      const _uiMeta = (typeof readUserProvenanceInputs === 'function') ? readUserProvenanceInputs() : {};
+      const _srcUrl = _cleanMeta((extraMeta && extraMeta.sourceUrl) || _uiMeta.sourceUrl);
+      const _rights = _cleanMeta((extraMeta && extraMeta.rightsHolder) || _uiMeta.rightsHolder);
+      const _lic = _cleanMeta((extraMeta && extraMeta.manifestLicense) || _uiMeta.manifestLicense);
+      const _auth = _cleanMeta((extraMeta && extraMeta.manifestAuthor) || _uiMeta.manifestAuthor);
+      const _isCespSrc = (sourceType === 'user_local_cesp_manifest' || sourceType === 'user_local_cesp_folder');
+      const _provStatus = sourceType === 'test_fixture_non_original'
+        ? 'test_fixture_non_original'
+        : (_isCespSrc ? 'community_cc_by_nc_non_blizzard' : ((_srcUrl !== '未核验' && _rights !== '未核验' && _lic !== '未核验') ? 'user_declared_unverified' : 'unverified_local'));
       const prov = {
         slot: slotKey,
         kind: slotKey.startsWith('bgm_') ? 'bgm' : (slotKey.startsWith('voice_') ? 'voice' : 'sfx'),
+        category: classifyAudioSlotCategory(slotKey),
         animState: null,
         filename: file.name || (slotKey.startsWith('bgm_') ? 'local_bgm' : 'local_sfx'),
         relPath,
         sizeBytes: Number(file.size || (ab ? ab.byteLength : 0)) || 0,
         digest,
         sourceType,
-        manifestLicense: (extraMeta && extraMeta.manifestLicense) ? String(extraMeta.manifestLicense) : null,
+        provenanceStatus: _provStatus,
+        isTestFixture: sourceType === 'test_fixture_non_original',
+        sourceUrl: _srcUrl,
+        rightsHolder: _rights,
+        manifestLicense: _lic,
+        manifestAuthor: _auth,
         packName: (extraMeta && extraMeta.packName) ? String(extraMeta.packName) : null,
         importedAt: new Date().toISOString(),
         verifiedInHostChrome: false
@@ -202,6 +219,35 @@
         this.customProvenanceList[provKey] = prov;
         return true;
       } catch (_) { return false; }
+    },
+    allowSynthFallback: false,
+    previewAudio: null,
+    previewBgmSlot(slotKey) {
+      this.unlock();
+      if (this.previewAudio) { try { this.previewAudio.pause(); } catch (_) {} this.previewAudio = null; }
+      const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
+      const bv = Number.isFinite(this.bgmVol) ? this.bgmVol : 0.65;
+      if (!this.enabled || mv <= 0 || bv <= 0) return { played: false, usedCustom: false, missingOriginal: false, slot: slotKey };
+      const url = this.customBgmUrls && this.customBgmUrls[slotKey];
+      if (url) {
+        const a = new Audio(url);
+        a.volume = Math.max(0, Math.min(1, mv * bv));
+        this.previewAudio = a;
+        a.play().catch(() => {});
+        return { played: true, usedCustom: true, missingOriginal: false, slot: slotKey };
+      }
+      if (typeof addAlert === 'function') addAlert(`⚠ 原版音频未导入：${slotKey}（保持静音，不使用合成音冒充原版）`, 'warn');
+      return { played: false, usedCustom: false, missingOriginal: true, message: '原版音频未导入', slot: slotKey };
+    },
+    previewSfxSlot(slotKey, playFn) {
+      this.unlock();
+      const hasCustom = !!(this.customBuffers[slotKey] || (this.customPools[slotKey] && this.customPools[slotKey].length > 0));
+      if (!hasCustom) {
+        if (typeof addAlert === 'function') addAlert(`⚠ 原版音频未导入：${slotKey}（保持静音，不使用合成音冒充原版）`, 'warn');
+        return { played: false, usedCustom: false, missingOriginal: true, message: '原版音频未导入', slot: slotKey };
+      }
+      if (typeof playFn === 'function') playFn();
+      return { played: true, usedCustom: true, missingOriginal: false, slot: slotKey };
     },
     clearLocalAssets() {
       this.customBuffers = {};
@@ -259,6 +305,9 @@
     },
     playCustom(key, vol = 0.85) {
       if (!this.enabled || !this.ctx) return false;
+      const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
+      const sv = Number.isFinite(this.sfxVol) ? this.sfxVol : 0.90;
+      if (mv <= 0 || sv <= 0) return false;
       const pool = this.customPools[key];
       let buf = null;
       if (pool && pool.length > 0) {
@@ -272,7 +321,7 @@
       if (!buf) return false;
       try {
         const s = this.ctx.createBufferSource(); s.buffer = buf;
-        const g = this.ctx.createGain(); g.gain.value = Math.max(0.001, vol * (this.masterVol || 0.85) * (Number.isFinite(this.sfxVol) ? this.sfxVol : 0.90));
+        const g = this.ctx.createGain(); g.gain.value = Math.max(0.001, vol * mv * sv);
         s.connect(g); g.connect(this.ctx.destination); s.start(); return true;
       } catch (_) { return false; }
     },
@@ -282,6 +331,18 @@
       const sub = category ? (base + '_' + category) : base;
       if (this.playCustom(sub, vol)) { this._record(sub, 900, true); return true; }
       if (this.playCustom(base, vol)) { this._record(base, 900, true); return true; }
+      if (unitType === 'ghost') {
+        const kSub = category ? ('voice_community_kerrigan_' + category) : 'voice_community_kerrigan';
+        if (this.playCustom(kSub, vol)) { this._record(kSub, 900, true); return true; }
+        if (this.playCustom('voice_community_kerrigan', vol)) { this._record('voice_community_kerrigan', 900, true); return true; }
+      }
+      const def = (typeof DEFS !== 'undefined' && DEFS) ? DEFS[unitType] : null;
+      const isTerranUnit = def ? (!def.protoss && !def.zerg && !def.isBuilding) : ['scv','marine','firebat','medic','vulture','tank','goliath','wraith','valkyrie','dropship','ghost','vessel','battlecruiser'].includes(unitType);
+      if (isTerranUnit) {
+        const tSub = category ? ('voice_community_terran_' + category) : 'voice_community_terran';
+        if (this.playCustom(tSub, vol)) { this._record(tSub, 900, true); return true; }
+        if (this.playCustom('voice_community_terran', vol)) { this._record('voice_community_terran', 900, true); return true; }
+      }
       return false;
     },
     unlock() {
@@ -292,7 +353,7 @@
       if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     },
     tone(freq, dur, type = 'square', vol = 0.075, endFreq = null, delay = 0) {
-      if (!this.enabled || !this.ctx) return;
+      if (!this.allowSynthFallback || !this.enabled || !this.ctx) return;
       const now = this.ctx.currentTime + delay;
       const o = this.ctx.createOscillator(), g = this.ctx.createGain();
       o.type = type; o.frequency.setValueAtTime(freq, now);
@@ -302,7 +363,7 @@
       o.start(now); o.stop(now + dur + 0.01);
     },
     noise(dur, vol = 0.08, cutoff = 1200) {
-      if (!this.enabled || !this.ctx) return;
+      if (!this.allowSynthFallback || !this.enabled || !this.ctx) return;
       const len = Math.floor(this.ctx.sampleRate * dur);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -427,6 +488,7 @@
     },
     stepBgm() {
       if (this.syncCustomBgm(false)) return 'local_custom';
+      if (!this.allowSynthFallback) return 'missing_original_silent';
       if (!this.enabled || !this.bgmOn || !this.ctx || !G.running || G.paused) return 'muted_or_paused';
       const tBass = [82.4,0,82.4,98.0, 110.0,0,98.0,73.4, 82.4,0,123.5,110.0, 98.0,0,73.4,65.4, 82.4,82.4,0,98.0, 110.0,0,123.5,110.0, 98.0,0,82.4,73.4, 65.4,0,73.4,82.4];
       const tLead = [329.6,0,392.0,440.0, 0,392.0,329.6,293.7, 329.6,0,493.9,440.0, 392.0,0,293.7,0, 329.6,392.0,440.0,0, 493.9,440.0,392.0,329.6, 293.7,0,329.6,293.7, 246.9,0,293.7,329.6];
@@ -1261,9 +1323,11 @@
   };
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  const EDGE_SCROLL_ZONE_PX = 14;
-  const EDGE_SCROLL_DWELL_MS = 120;
-  const EDGE_SCROLL_SPEED_PX_PER_SEC = 520;
+  const EDGE_SCROLL_ZONE_PX = 16;
+  const EDGE_SCROLL_BOTTOM_ZONE_PX = 12;
+  const EDGE_SCROLL_BOTTOM_DWELL_MS = 140;
+  const EDGE_SCROLL_RAMP_MS = 50;
+  const EDGE_SCROLL_SPEED_PX_PER_SEC = 760;
   function getMapViewportHeight() {
     const rect = canvas.getBoundingClientRect();
     const consoleRect = document.getElementById('console-shell')?.getBoundingClientRect();
@@ -1276,30 +1340,31 @@
     const mapH = G.mapViewportH || getMapViewportHeight();
     return Math.max(0, MAP_H - mapH);
   }
+  const EDGE_HUD_BLOCK_SELECTOR = '#console-shell, #cg-tabs, #cmd-panel, .cmd-btn, #minimap-frame, #minimap-canvas, #info-panel, #portrait-col, #top-left-bar, #top-bar, #obs-panel, #mission-hud, #sandbox-bar, #edge-diag-panel, #overlay-screen, .modal, button, input, select, textarea, a, [role="button"]';
   function getEdgeScrollCandidate(mapH) {
     const sx = G.mouseScreen.x, sy = G.mouseScreen.y;
-    if (!G.mouseInViewport || sx < 0 || sx > G.viewW || sy < 0 || sy >= mapH) return null;
+    const effMapH = Math.max(0, Number.isFinite(mapH) ? mapH : getMapViewportHeight());
+    // Strictly confine edge-scroll triggers to the playable map area [0..viewW] x [0..effMapH).
+    // Moving or clicking anywhere inside #console-shell (sy >= effMapH) NEVER scrolls the camera.
+    if (!G.mouseInViewport || sx < 0 || sx > G.viewW || sy < 0 || sy >= effMapH) return null;
     let dx = 0, dy = 0;
     if (sx <= EDGE_SCROLL_ZONE_PX) dx = -1;
     else if (sx >= G.viewW - EDGE_SCROLL_ZONE_PX) dx = 1;
     if (sy <= EDGE_SCROLL_ZONE_PX) dy = -1;
-    else if (sy >= mapH - EDGE_SCROLL_ZONE_PX) dy = 1;
+    else if (sy >= effMapH - EDGE_SCROLL_BOTTOM_ZONE_PX) dy = 1;
     if (!dx && !dy) return null;
-    const hit = document.elementFromPoint(G.mouseClient.x, G.mouseClient.y);
-    if (hit && hit.closest && hit.closest('button, input, select, textarea, a, [role="button"], #top-left-bar, #top-bar .res-item')) return null;
+    const hit = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint(G.mouseClient.x, G.mouseClient.y) : null;
+    if (hit && hit.closest && hit.closest(EDGE_HUD_BLOCK_SELECTOR)) return null;
     return { dx, dy };
   }
-  function getEdgeScrollDwellMs(candidateKey, now) {
+  function getEdgeScrollHoldMs(candidateKey, now) {
     if (candidateKey !== G.edgeScrollCandidate) {
       G.edgeScrollCandidate = candidateKey;
       G.edgeScrollSince = now;
-      G.edgeScrollArmed = false;
+      G.edgeScrollArmed = !!candidateKey;
     }
     if (!candidateKey) return 0;
-    if (G.edgeScrollArmed) return EDGE_SCROLL_DWELL_MS;
-    const dwellMs = Math.max(0, Math.min(now - G.edgeScrollSince, now - (G.mouseMovedAt || 0)));
-    if (dwellMs >= EDGE_SCROLL_DWELL_MS) G.edgeScrollArmed = true;
-    return dwellMs;
+    return Math.max(0, now - G.edgeScrollSince);
   }
   function dist(ax, ay, bx, by) { return Math.hypot(bx - ax, by - ay); }
   function getEntity(id) { return G.entities.find(e => e.id === id) || null; }
@@ -1497,6 +1562,100 @@
     if (!entity) return;
     entity.recoil = 1;
     entity.attackAnimTime = 0;
+    entity.attackAnimActive = true;
+  }
+  function getEntityAttackClipDuration(e) {
+    if (!e) return 0.22;
+    const sheetLookupKey = (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type;
+    const sheetBundle = (typeof ART_SHEET !== 'undefined') ? (ART_SHEET[sheetLookupKey] || (sheetLookupKey === 'tank_siege' ? ART_SHEET.tank : null)) : null;
+    const attackSheet = sheetBundle && !sheetBundle.img ? sheetBundle.attack : null;
+    if (attackSheet && attackSheet.img) {
+      const attackFps = (Number.isFinite(attackSheet.fps) && attackSheet.fps > 0) ? attackSheet.fps : 12;
+      return Math.max(0.001, (Number(attackSheet.frames) || 1) / attackFps);
+    }
+    return 0.22;
+  }
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+  function getEntityDeathClipDuration(e) {
+    const key = e && e.type ? ((e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type) : null;
+    const dSheet = (key && typeof ART_SHEET !== 'undefined' && ART_SHEET[key]) ? (ART_SHEET[key].death || (key === 'tank_siege' && ART_SHEET.tank ? ART_SHEET.tank.death : null)) : null;
+    if (dSheet && dSheet.img) {
+      const dFps = (Number.isFinite(dSheet.fps) && dSheet.fps > 0) ? dSheet.fps : 12;
+      return Math.max(0.001, (Number(dSheet.frames) || 1) / dFps);
+    }
+    return 0.56;
+  }
+  function resolveDeathAnimationFrame(da) {
+    const key = da && da.type ? da.type : null;
+    const dSheet = (key && typeof ART_SHEET !== 'undefined' && ART_SHEET[key]) ? ART_SHEET[key].death : null;
+    if (!dSheet || !dSheet.img) return { hasSheet: false };
+    const dFrames = Math.max(1, dSheet.frames || 1);
+    const dFps = (Number.isFinite(dSheet.fps) && dSheet.fps > 0) ? dSheet.fps : 12;
+    const frameIdx = Math.min(dFrames - 1, Math.floor((Number(da.t) || 0) * dFps));
+    const dRows = Math.max(1, dSheet.rows || 1);
+    const dir = (dRows >= 8 && typeof resolveSpriteSheetDirection === 'function')
+      ? resolveSpriteSheetDirection(Number.isFinite(da.angle) ? da.angle : 0, dRows)
+      : { rowIdx: 0, mirrored: !!da.flip };
+    const sc = (Number.isFinite(dSheet.scale) && dSheet.scale > 0) ? dSheet.scale : 1;
+    const dw = Math.max(1, Math.round(dSheet.fw * sc));
+    const dh = Math.max(1, Math.round(dSheet.fh * sc));
+    const ox = Number.isFinite(dSheet.offsetX) ? dSheet.offsetX : 0;
+    const oy = Number.isFinite(dSheet.offsetY) ? dSheet.offsetY : 0;
+    return {
+      hasSheet: true, sheet: dSheet, frameIdx,
+      rowIdx: dir.rowIdx, mirrored: !!dir.mirrored,
+      dw, dh, drawX: Math.floor(-dw / 2 + ox), drawY: Math.floor(-dh / 2 + oy)
+    };
+  }
+  function resolveUnitAnimationState(e) {
+    const sheetLookupKey = (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type;
+    const movingIntent = e.state === 'move' || e.state === 'attackMove' || e.state === 'patrol' || e.state === 'gather' || e.state === 'returnCargo';
+    const moving = (e.movedThisTick !== undefined) ? (!!e.movedThisTick || (movingIntent && e.movedThisTick !== false)) : movingIntent;
+    const effAng = e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0);
+    const dir8 = ((Math.round(effAng / (Math.PI / 4)) % 8) + 8) % 8; // 0:E,1:SE,2:S,3:SW,4:W,5:NW,6:N,7:NE
+    const facingNorth = (dir8 === 5 || dir8 === 6 || dir8 === 7);
+    const stride = moving && !e.def.flying ? Math.sin(e.walkPhase * 2.4) : 0;
+    const flip = (dir8 === 3 || dir8 === 4 || dir8 === 5);
+    const fireFrame = e.recoil > 0.45 ? 2 : (e.recoil > 0.08 ? 1 : 0);
+    const sheetBundle = (typeof ART_SHEET !== 'undefined') ? (ART_SHEET[sheetLookupKey] || (sheetLookupKey === 'tank_siege' ? ART_SHEET.tank : null)) : null;
+    const attackSheet = sheetBundle && !sheetBundle.img ? sheetBundle.attack : null;
+    const attackFps = (attackSheet && Number.isFinite(attackSheet.fps) && attackSheet.fps > 0) ? attackSheet.fps : 12;
+    const attackDuration = (attackSheet && attackSheet.img) ? Math.max(0.001, (Number(attackSheet.frames) || 1) / attackFps) : 0;
+    const attackElapsed = Number(e.attackAnimTime) || 0;
+    const attackPlaying = !moving && (fireFrame > 0 || (!!e.attackAnimActive && attackDuration > 0 && attackElapsed < attackDuration));
+    const animState = attackPlaying ? 'attack' : (moving ? 'walk' : 'idle');
+    const sheet = sheetBundle
+      ? (sheetBundle.img ? sheetBundle : (sheetBundle[animState] || sheetBundle.default || sheetBundle.idle || sheetBundle.walk || null))
+      : null;
+    const hasMultiFrameSheet = !!(sheet && sheet.img && sheet.frames >= 2);
+    const sheetRows = (sheet && sheet.rows) ? sheet.rows : 1;
+    const sheetDirection = resolveSpriteSheetDirection(effAng, sheetRows);
+    let frameIdx = 0;
+    if (sheet && sheet.img) {
+      const fTotal = Math.max(1, sheet.frames || 1);
+      const sheetFps = (Number.isFinite(sheet.fps) && sheet.fps > 0) ? sheet.fps : 12;
+      if (animState === 'attack') {
+        frameIdx = sheetBundle && sheetBundle.attack
+          ? Math.min(fTotal - 1, Math.floor(attackElapsed * sheetFps))
+          : (fTotal - 1);
+      } else if (animState === 'walk') {
+        frameIdx = Math.floor((Number(e.walkAnimTime) || 0) * sheetFps) % fTotal;
+      } else {
+        frameIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * sheetFps + (e.id || 0)) % fTotal) : 0;
+      }
+    }
+    return {
+      animState, sheet, sheetBundle, hasMultiFrameSheet, frameIdx,
+      rowIdx: sheetDirection.rowIdx, mirrored: sheetDirection.mirrored, direction32: sheetDirection.direction32,
+      effAng, dir8, facingNorth, flip, moving, stride, fireFrame
+    };
   }
 
   function spawnResource(kind, x, y, amount) {
@@ -2065,38 +2224,104 @@
         const el = document.getElementById(id); return !!(el && el.style && el.style.display === 'block');
       });
     const _cheatOpen = !!(document.getElementById('cheat-bar')?.classList?.contains('visible'));
+    const _aeTag = (document.activeElement && document.activeElement.tagName) ? document.activeElement.tagName.toUpperCase() : '';
+    const _inputFocused = (_aeTag === 'INPUT' || _aeTag === 'TEXTAREA' || _aeTag === 'SELECT');
     const _mapViewH = G.mapViewportH = getMapViewportHeight();
     let _edx = 0, _edy = 0;
-    const _canEdge = !!(G.edgeScroll && G.running && !G.paused && !_modalOpen && !_cheatOpen && !G.drag.active && !G.miniDragging && G.mouseInViewport);
+    const _canEdge = !!(G.edgeScroll && G.running && !G.paused && !_modalOpen && !_cheatOpen && !_inputFocused && !G.drag.active && !G.miniDragging && G.mouseInViewport);
     const _candidate = _canEdge ? getEdgeScrollCandidate(_mapViewH) : null;
     const _candidateKey = _candidate ? `${_candidate.dx},${_candidate.dy}` : '';
     const _edgeNow = performance.now();
-    const _edgeDwellMs = getEdgeScrollDwellMs(_candidateKey, _edgeNow);
-    if (_candidate && _edgeDwellMs >= EDGE_SCROLL_DWELL_MS) {
-      _edx = _candidate.dx; _edy = _candidate.dy;
-      G.followId = null;
-      const diag = (_edx !== 0 && _edy !== 0) ? 0.78 : 1;
-      const edgePanSpd = EDGE_SCROLL_SPEED_PX_PER_SEC * Math.min(0.05, Math.max(0, realDt));
-      G.camX += _edx * edgePanSpd * diag;
-      G.camY += _edy * edgePanSpd * diag;
+    const _edgeHoldMs = getEdgeScrollHoldMs(_candidateKey, _edgeNow);
+    const _prevCamX = G.camX, _prevCamY = G.camY;
+    if (_candidate) {
+      _edx = _candidate.dx;
+      // Require brief dwell at bottom map-edge strip so sweeping downward into #cmd-panel never jerks the map
+      _edy = (_candidate.dy === 1 && _edgeHoldMs < EDGE_SCROLL_BOTTOM_DWELL_MS) ? 0 : _candidate.dy;
+      if (_edx !== 0 || _edy !== 0) {
+        G.followId = null;
+        const diag = (_edx !== 0 && _edy !== 0) ? Math.SQRT1_2 : 1;
+        const holdEff = (_candidate.dy === 1) ? Math.max(0, _edgeHoldMs - EDGE_SCROLL_BOTTOM_DWELL_MS) : _edgeHoldMs;
+        const ramp = 0.65 + 0.35 * clamp(holdEff / EDGE_SCROLL_RAMP_MS, 0, 1);
+        const edgePanSpd = EDGE_SCROLL_SPEED_PX_PER_SEC * ramp * Math.min(0.05, Math.max(0, realDt));
+        G.camX = clamp(G.camX + _edx * edgePanSpd * diag, 0, Math.max(0, MAP_W - G.viewW));
+        G.camY = clamp(G.camY + _edy * edgePanSpd * diag, 0, Math.max(0, MAP_H - _mapViewH));
+      }
     }
     try {
+      const _cr = canvas.getBoundingClientRect();
+      const _mmW = 138, _mmH = 134;
+      const _miniBox = {
+        x: Math.round((G.camX / MAP_W) * _mmW),
+        y: Math.round((G.camY / MAP_H) * _mmH),
+        w: Math.round((G.viewW / MAP_W) * _mmW),
+        h: Math.round((_mapViewH / MAP_H) * _mmH)
+      };
+      const _maxCamX = Math.max(0, MAP_W - G.viewW);
+      const _maxCamY = Math.max(0, MAP_H - _mapViewH);
+      const _scX = _cr.width ? Number((G.viewW / _cr.width).toFixed(3)) : 1;
+      const _scY = _cr.height ? Number((G.viewH / _cr.height).toFixed(3)) : 1;
+      const _blockedBy = !G.edgeScroll ? 'disabled' : !G.running ? 'not-running' : G.paused ? 'paused' : _modalOpen ? 'modal' : _cheatOpen ? 'cheat-bar' : _inputFocused ? 'input-focus' : G.drag.active ? 'drag' : G.miniDragging ? 'minimap-drag' : !G.mouseInViewport ? 'outside-viewport' : !_candidate ? 'interior-or-hud-ctrl' : 'none';
       window.__SC_EDGE_DIAG__ = {
-        edgeScroll: !!G.edgeScroll, canEdge: _canEdge, modalOpen: _modalOpen,
-        inVp: !!G.mouseInViewport, sx: Math.round(G.mouseScreen.x), sy: Math.round(G.mouseScreen.y),
+        edgeScroll: !!G.edgeScroll, canEdge: _canEdge, blockedBy: _blockedBy,
+        modalOpen: _modalOpen, inputFocused: _inputFocused,
+        inVp: !!G.mouseInViewport,
+        clientX: Math.round(G.mouseClient.x), clientY: Math.round(G.mouseClient.y),
+        sx: Math.round(G.mouseScreen.x), sy: Math.round(G.mouseScreen.y),
         viewW: Math.round(G.viewW), viewH: Math.round(G.viewH), mapViewH: Math.round(_mapViewH),
-        candidate: _candidateKey || null, dwellMs: Math.round(_edgeDwellMs),
-        edx: _edx, edy: _edy, camX: Math.round(G.camX), camY: Math.round(G.camY)
+        rectLeft: Math.round(_cr.left || 0), rectTop: Math.round(_cr.top || 0),
+        rectW: Math.round(_cr.width || 0), rectH: Math.round(_cr.height || 0),
+        scaleX: _scX, scaleY: _scY, dpr: Number((window.devicePixelRatio || 1).toFixed(2)),
+        lastPointer: G.lastPointerInfo || null,
+        candidate: _candidateKey || null, holdMs: Math.round(_edgeHoldMs),
+        edx: _edx, edy: _edy,
+        camX: Math.round(G.camX), camY: Math.round(G.camY),
+        maxCamX: Math.round(_maxCamX), maxCamY: Math.round(_maxCamY),
+        minimapBox: _miniBox,
+        synthResults: G.lastEdgeSynthResults || null
       };
       const _edEl = document.getElementById('edge-diag');
       if (_edEl) {
-        if (_edx !== 0 || _edy !== 0) {
-          const dirTxt = `${_edy < 0 ? 'T' : _edy > 0 ? 'B' : ''}${_edx < 0 ? 'L' : _edx > 0 ? 'R' : ''}`;
+        if (_edx !== 0 || _edy !== 0 || G.edgeDiagPinned) {
+          const dirTxt = (_edx !== 0 || _edy !== 0) ? `${_edy < 0 ? 'T' : _edy > 0 ? 'B' : ''}${_edx < 0 ? 'L' : _edx > 0 ? 'R' : ''}` : 'IDLE';
           _edEl.style.display = 'block';
-          _edEl.textContent = `EDGE[${dirTxt}] CAM(${Math.round(G.camX)},${Math.round(G.camY)}) PTR(${Math.round(G.mouseScreen.x)},${Math.round(G.mouseScreen.y)}) MAPH=${Math.round(_mapViewH)}`;
+          _edEl.textContent = `EDGE[${dirTxt}] CAM(${Math.round(G.camX)},${Math.round(G.camY)})/${Math.round(_maxCamX)}x${Math.round(_maxCamY)} MINI(${_miniBox.x},${_miniBox.y},${_miniBox.w}x${_miniBox.h}) PTR(${Math.round(G.mouseScreen.x)},${Math.round(G.mouseScreen.y)})`;
         } else {
           _edEl.style.display = 'none';
         }
+      }
+      const _liveEl = document.getElementById('edge-diag-live');
+      const _panEl = document.getElementById('edge-diag-panel');
+      if (_liveEl && _panEl && _panEl.style.display === 'block') {
+        const lp = G.lastPointerInfo || {};
+        const dirTxt = (_edx !== 0 || _edy !== 0) ? `${_edy < 0 ? 'T' : _edy > 0 ? 'B' : ''}${_edx < 0 ? 'L' : _edx > 0 ? 'R' : ''}` : 'NONE';
+        _liveEl.textContent =
+          `CanvasRect: (${Math.round(_cr.left||0)},${Math.round(_cr.top||0)}) ${Math.round(_cr.width||0)}x${Math.round(_cr.height||0)} | View: ${Math.round(G.viewW)}x${Math.round(G.viewH)} | Scale: ${_scX}x${_scY} | DPR: ${Number((window.devicePixelRatio||1).toFixed(2))}\n` +
+          `ConsoleTop(mapViewH): ${Math.round(_mapViewH)} | Cam: (${Math.round(G.camX)},${Math.round(G.camY)}) / Max(${Math.round(_maxCamX)},${Math.round(_maxCamY)})\n` +
+          `MinimapBox: (${_miniBox.x},${_miniBox.y}) ${_miniBox.w}x${_miniBox.h} | Edge: [${dirTxt}] | BlockedBy: ${_blockedBy}\n` +
+          `LastPtr: ${lp.type||'none'} isTrusted=${!!lp.isTrusted} btn=${lp.buttons||0} client(${Math.round(G.mouseClient.x)},${Math.round(G.mouseClient.y)}) -> scr(${Math.round(G.mouseScreen.x)},${Math.round(G.mouseScreen.y)}) hit=${lp.hitTag||'none'}`;
+      }
+      const _lpT = G.lastPointerInfo;
+      if (_lpT && _lpT.isTrusted && _lpT.buttons === 0 && (_lpT.type === 'pointermove' || _lpT.type === 'mousemove')) {
+        if (!G.trustedHoverLog) G.trustedHoverLog = { dirs: {}, consoleZeroDrift: false };
+        const moved = Math.abs(G.camX - _prevCamX) > 0.05 || Math.abs(G.camY - _prevCamY) > 0.05;
+        if (moved && (_edx !== 0 || _edy !== 0)) {
+          const dk = `${_edy < 0 ? 'T' : _edy > 0 ? 'B' : ''}${_edx < 0 ? 'L' : _edx > 0 ? 'R' : ''}`;
+          if (!G.trustedHoverLog.dirs[dk]) G.trustedHoverLog.dirs[dk] = { startCam: [Math.round(_prevCamX), Math.round(_prevCamY)], endCam: [Math.round(G.camX), Math.round(G.camY)] };
+          else G.trustedHoverLog.dirs[dk].endCam = [Math.round(G.camX), Math.round(G.camY)];
+        } else if (!moved && _lpT.hitTag && (/cmd-btn|info-panel|minimap/.test(_lpT.hitTag))) {
+          G.trustedHoverLog.consoleZeroDrift = true;
+        }
+        window.__SC_EDGE_DIAG__.trustedHoverLog = G.trustedHoverLog;
+      }
+      const _trEl = document.getElementById('edge-diag-trusted');
+      if (_trEl && _panEl && _panEl.style.display === 'block') {
+        const th = G.trustedHoverLog || { dirs: {}, consoleZeroDrift: false };
+        const allDirs = ['L','R','T','B','TL','TR','BL','BR'];
+        const done = allDirs.filter(k => !!th.dirs[k]);
+        _trEl.textContent = done.length === 0 && !th.consoleZeroDrift
+          ? '人手物理悬停验证 (isTrusted=true & buttons=0): 0/8 方向 — 点“🎯居中镜头”后用物理鼠标轻扫四边/四角与底栏按钮即可自动记录真实位移。'
+          : `人手物理悬停已验证 (${done.length}/8): ${allDirs.map(k => (th.dirs[k] ? '✓' : '·') + k).join(' ')} | 底栏零漂移:${th.consoleZeroDrift ? '✓' : '·'}`;
       }
     } catch (_) {}
     G.camX = clamp(G.camX, 0, Math.max(0, MAP_W - G.viewW));
@@ -2119,6 +2344,8 @@
     }
     for (const e of G.entities) {
       if (e.hp <= 0) continue;
+      e.movedThisTick = false;
+      e.isHarvesting = false;
       if (e.cd > 0) e.cd -= dt;
       if (e.flash > 0) e.flash -= dt;
       if (e.shieldFlash > 0) e.shieldFlash = Math.max(0, e.shieldFlash - dt);
@@ -2203,9 +2430,9 @@
       if (!e.def.isBuilding && e.hp > 0 && e.hp / e.maxHp < 0.34 && ['scv','vulture','tank','wraith','dropship','battlecruiser','probe','dragoon','shuttle','carrier'].includes(e.type) && Math.random() < 0.12) {
         G.particles.push({ x: e.x + (Math.random() - 0.5) * 10, y: e.y - 4, vx: (Math.random() - 0.5) * 8, vy: -16 - Math.random() * 10, life: 0.42, maxLife: 0.42, color: Math.random() < 0.35 ? '#ffe060' : '#4a4e54', size: 3 });
       }
-      if (e.def.isBuilding && !e.underConstruction && e.hp / e.maxHp < 0.34) {
+      if (e.def.isBuilding && !e.underConstruction && e.hp / e.maxHp < 0.33) {
         if (!e.def.protoss && !e.def.zerg) {
-          // Terran burn-down (-6.5 HP/s) & fire/smoke particles handled in updateBuilding()
+          // Terran burn-down (-1.875 HP/s, 20/256 HP/frame) & fire/smoke particles handled in updateTerranBuildingBurn()
         } else if (e.def.protoss && Math.random() < 0.28) {
           G.particles.push({
             x: e.x + (Math.random() - 0.5) * e.def.w * 0.55,
@@ -2225,16 +2452,24 @@
         }
       }
 
-      if (e.recoil > 0 || Number(e.attackAnimTime) > 0) {
-        e.attackAnimTime = Math.min(120, (Number(e.attackAnimTime) || 0) + dt);
-      }
       if (e.recoil > 0) e.recoil = Math.max(0, e.recoil - dt * 5);
+      if (e.attackAnimActive || e.recoil > 0) {
+        e.attackAnimTime = (Number(e.attackAnimTime) || 0) + dt;
+        const _atkDur = getEntityAttackClipDuration(e);
+        if (e.recoil <= 0 && e.attackAnimTime >= _atkDur) {
+          e.attackAnimActive = false;
+          e.attackAnimTime = 0;
+        }
+      }
       // Damaged Heavy Mech/Capital Units (<38% HP) trail authentic battle smoke!
       if (!e.def.isBuilding && e.def.maxHp >= 140 && e.hp / e.maxHp < 0.38 && Math.random() < 0.28) {
         G.particles.push({ x: e.x + (Math.random()-0.5)*14, y: e.y - 6, vx: (Math.random()-0.5)*12, vy: -22 - Math.random()*16, life: 0.4, maxLife: 0.4, color: e.def.protoss ? '#58e8ff' : '#40444a', size: 3 });
       }
       if (e.def.isBuilding && !e.lifted) updateBuilding(e, dt);
-      else updateUnit(e, dt);
+      else {
+        if (e.def.isBuilding && e.lifted) updateTerranBuildingBurn(e, dt);
+        updateUnit(e, dt);
+      }
     }
 
     // Soft separation
@@ -2409,8 +2644,17 @@
     if (isFly || !isCliffBlocked(nx, ny)) { u.x = nx; u.y = ny; }
     else if (!isCliffBlocked(nx, u.y)) u.x = nx;
     else if (!isCliffBlocked(u.x, ny)) u.y = ny;
-    u.walkPhase += dt * Math.max(6, spd / 10);
-    if (Math.hypot(u.x - prevX, u.y - prevY) > 0.01) u.walkAnimTime = (Number(u.walkAnimTime) || 0) + dt;
+    const _movedDist = Math.hypot(u.x - prevX, u.y - prevY);
+    u.movedThisTick = _movedDist > 0.01;
+    if (u.movedThisTick) {
+      u.walkPhase += dt * Math.max(6, spd / 10);
+      u.walkAnimTime = (Number(u.walkAnimTime) || 0) + dt;
+      if (u.attackAnimActive || u.attackAnimTime > 0 || u.recoil > 0) {
+        u.attackAnimActive = false;
+        u.attackAnimTime = 0;
+        u.recoil = 0;
+      }
+    }
     if ((u.stimTimer > 0 || techSpd > 1) && Math.random() < 0.25) {
       G.particles.push({ x: u.x, y: u.y + 4, vx: 0, vy: 0, life: 0.16, maxLife: 0.16, color: u.def.protoss ? '#58f0ff' : u.def.zerg ? '#ff5868' : '#ff9848', size: 3 });
     }
@@ -2445,6 +2689,32 @@
     });
     b.cargo = [];
     return cnt;
+  }
+
+  const TERRAN_BURN_THRESHOLD = 0.33;
+  const TERRAN_BURN_DPS = 1.875; // Brood War: 20/256 HP per frame at 24 fps = 1.875 HP/s
+
+  function updateTerranBuildingBurn(b, dt) {
+    if (!b || !b.def || !b.def.isBuilding || b.def.protoss || b.def.zerg || b.underConstruction || (b.stasisTimer > 0)) {
+      if (b) b.burning = false;
+      return;
+    }
+    if (b.hp > 0 && b.hp < b.maxHp * TERRAN_BURN_THRESHOLD) {
+      b.burning = true;
+      b.hp = Math.max(0, b.hp - TERRAN_BURN_DPS * dt);
+      if (Math.random() < 0.48) {
+        G.particles.push({
+          x: b.x + (Math.random() - 0.5) * b.def.w * 0.58,
+          y: b.y + (Math.random() - 0.5) * b.def.h * 0.48,
+          vx: (Math.random() - 0.5) * 14, vy: -24 - Math.random() * 22,
+          life: 0.42, maxLife: 0.42,
+          color: Math.random() < 0.55 ? '#ff5820' : (Math.random() < 0.7 ? '#ffa828' : '#3a3e44'),
+          size: 3 + Math.floor(Math.random() * 3)
+        });
+      }
+    } else {
+      b.burning = false;
+    }
   }
 
   function updateBuilding(b, dt) {
@@ -2527,20 +2797,8 @@
       }
       return;
     }
-    // v164 Terran Low-HP Building Burn-Down (<34% HP catches fire & slowly burns down until repaired)
-    if (!b.def.protoss && !b.def.zerg && !b.underConstruction && !(b.stasisTimer > 0) && b.hp > 0 && b.hp < b.maxHp * 0.34) {
-      b.hp = Math.max(0, b.hp - 6.5 * dt);
-      if (Math.random() < 0.48) {
-        G.particles.push({
-          x: b.x + (Math.random() - 0.5) * b.def.w * 0.58,
-          y: b.y + (Math.random() - 0.5) * b.def.h * 0.48,
-          vx: (Math.random() - 0.5) * 14, vy: -24 - Math.random() * 22,
-          life: 0.42, maxLife: 0.42,
-          color: Math.random() < 0.55 ? '#ff5820' : (Math.random() < 0.7 ? '#ffa828' : '#3a3e44'),
-          size: 3 + Math.floor(Math.random() * 3)
-        });
-      }
-    }
+    // Brood War Terran Low-HP Building Burn-Down (<33% HP burns at 1.875 HP/s until repaired >=33% HP)
+    updateTerranBuildingBurn(b, dt);
     if (!isBuildingPowered(b) || b.stasisTimer > 0) return;
     if (b.def.dmg && b.cd <= 0) {
       if (b.type === 'bunker') {
@@ -2742,13 +3000,14 @@
     // SCV Repair (Repairs damaged Terran Buildings & Mech units!)
     if (u.state === 'repair' && u.targetId) {
       const tgt = getEntity(u.targetId);
-      if (!tgt || tgt.hp <= 0 || tgt.hp >= tgt.maxHp || tgt.lifted || tgt.stasisTimer > 0) { u.state = 'idle'; u.targetId = null; return; }
+      if (!tgt || tgt.hp <= 0 || tgt.hp >= tgt.maxHp || tgt.underConstruction || tgt.def.protoss || tgt.def.zerg || tgt.lifted || tgt.stasisTimer > 0) { u.state = 'idle'; u.targetId = null; return; }
       const d = dist(u.x, u.y, tgt.x, tgt.y);
       if (d > tgt.def.r + u.def.r + 14) { moveToward(u, tgt.x, tgt.y, dt); }
       else {
         u.angle = Math.atan2(tgt.y - u.y, tgt.x - u.x);
         if (G.minerals >= 1) {
           tgt.hp = Math.min(tgt.maxHp, tgt.hp + 26 * dt);
+          if (tgt.burning && tgt.hp >= tgt.maxHp * TERRAN_BURN_THRESHOLD) tgt.burning = false;
           G.minerals = Math.max(0, G.minerals - 2.5 * dt);
           if (Math.random() < 0.4) {
             G.particles.push({
@@ -2974,8 +3233,13 @@
     const dmg = baseDmg + bonus + vetBonus;
     const baseCd = isSiege ? attacker.def.siegeCooldown : attacker.def.cooldown;
     attacker.cd = baseCd / (attacker.stimTimer > 0 ? 1.6 : 1.0);
-    startEntityAttackAnimation(attacker);
     const muzzleAng = Math.atan2(target.y - attacker.y, target.x - attacker.x);
+    if (!attacker.def.isBuilding) {
+      attacker.angle = muzzleAng;
+      attacker.turretAngle = muzzleAng;
+      attacker.renderAngle = muzzleAng;
+    }
+    startEntityAttackAnimation(attacker);
     const mx = attacker.x + Math.cos(muzzleAng) * (attacker.def.r + 5);
     const my = attacker.y + Math.sin(muzzleAng) * (attacker.def.r + 5);
     const muzCol = attacker.def.protoss ? '#78f4ff' : (attacker.def.zerg ? '#98ff58' : '#ffe878');
@@ -3194,7 +3458,7 @@
           G.decals.push({ x: e.x, y: e.y, r: e.def.isBuilding ? 24 : 11, color: dCol });
         }
         if (!e.def.isBuilding) {
-          if (G.deathAnims) G.deathAnims.push({ type: e.type, x: e.x, y: e.y, r: e.def.r || 14, race: e.def.protoss ? 'protoss' : (e.def.zerg ? 'zerg' : (e.def.mech || e.def.flying ? 'mech' : 'bio')), flip: Math.cos(e.angle || 0) < 0, t: 0, maxT: 0.56 });
+          if (G.deathAnims) G.deathAnims.push({ type: e.type, team: e.team, x: e.x, y: e.y, r: e.def.r || 14, race: e.def.protoss ? 'protoss' : (e.def.zerg ? 'zerg' : (e.def.mech || e.def.flying ? 'mech' : 'bio')), angle: (e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0)), flip: Math.cos(e.angle || 0) < 0, t: 0, maxT: getEntityDeathClipDuration(e) });
           if (e.def.protoss) {
             G.ripples.push({ x: e.x, y: e.y, t: 0, maxT: 0.55, color: '#58f4ff', maxR: 26 });
             for (let k = 0; k < 6; k++) G.particles.push({ x: e.x + (Math.random()-0.5)*14, y: e.y + (Math.random()-0.5)*10, vx: (Math.random()-0.5)*18, vy: -34 - Math.random()*28, life: 0.45, maxLife: 0.45, color: k % 2 ? '#a8fcff' : '#48c8ff', size: 2.5 });
@@ -3990,20 +4254,18 @@
         const p = clamp(da.t / da.maxT, 0, 1);
         const frame = Math.min(3, Math.floor(p * 4)); // 4 discrete animation frames
         const dx = da.x, dy = da.y, dr = da.r;
-        const dSheetEntry = (da.type && typeof ART_SHEET !== 'undefined' && ART_SHEET[da.type]) ? ART_SHEET[da.type].death : null;
-        if (dSheetEntry && dSheetEntry.img) {
+        const df = resolveDeathAnimationFrame(da);
+        if (df.hasSheet) {
+          const dSheetEntry = df.sheet;
           ctx.save();
           ctx.translate(Math.floor(dx), Math.floor(dy - 4));
-          if (da.flip && !(dSheetEntry.rows >= 8)) ctx.scale(-1, 1);
-          const dFrames = Math.max(1, dSheetEntry.frames || 1);
-          const dFps = (Number.isFinite(dSheetEntry.fps) && dSheetEntry.fps > 0) ? dSheetEntry.fps : 12;
-          const dfIdx = Math.min(dFrames - 1, Math.floor((Number(da.t) || 0) * dFps));
-          const dSc = (Number.isFinite(dSheetEntry.scale) && dSheetEntry.scale > 0) ? dSheetEntry.scale : 1;
-          const dDw = Math.max(1, Math.round(dSheetEntry.fw * dSc));
-          const dDh = Math.max(1, Math.round(dSheetEntry.fh * dSc));
-          const dOx = Number.isFinite(dSheetEntry.offsetX) ? dSheetEntry.offsetX : 0;
-          const dOy = Number.isFinite(dSheetEntry.offsetY) ? dSheetEntry.offsetY : 0;
-          ctx.drawImage(dSheetEntry.img, dfIdx * dSheetEntry.fw, 0, dSheetEntry.fw, dSheetEntry.fh, Math.floor(-dDw / 2 + dOx), Math.floor(-dDh / 2 + dOy), dDw, dDh);
+          if (df.mirrored) ctx.scale(-1, 1);
+          ctx.drawImage(dSheetEntry.img, df.frameIdx * dSheetEntry.fw, df.rowIdx * dSheetEntry.fh, dSheetEntry.fw, dSheetEntry.fh, df.drawX, df.drawY, df.dw, df.dh);
+          if (dSheetEntry.maskImg && typeof getTeamColorMaskCanvas === 'function') {
+            const tcColor = da.team === TEAM_PLAYER ? (da.race === 'protoss' ? '#48d8ff' : (da.race === 'zerg' ? '#d858ff' : '#3898ff')) : '#ff4040';
+            const tcCvs = getTeamColorMaskCanvas(dSheetEntry.maskImg, df.frameIdx * dSheetEntry.fw, df.rowIdx * dSheetEntry.fh, dSheetEntry.fw, dSheetEntry.fh, tcColor);
+            if (tcCvs) ctx.drawImage(tcCvs, df.drawX, df.drawY, df.dw, df.dh);
+          }
           ctx.restore();
           continue;
         }
@@ -4945,59 +5207,30 @@
     } else {
       const artKey = (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type === 'darktemplar' ? 'zealot' : e.type === 'dropship' ? 'battlecruiser' : e.type;
       const art = ART_IMG[artKey];
-      const moving = e.state === 'move' || e.state === 'attackMove' || e.state === 'patrol' || e.state === 'gather' || e.state === 'returnCargo';
-      const effAng = e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0);
-      const dir8 = ((Math.round(effAng / (Math.PI / 4)) % 8) + 8) % 8; // 0:E,1:SE,2:S,3:SW,4:W,5:NW,6:N,7:NE
-      const facingNorth = (dir8 === 5 || dir8 === 6 || dir8 === 7);
-      const stride = moving && !e.def.flying ? Math.sin(e.walkPhase * 2.4) : 0;
-      const bob = moving && !e.def.flying ? Math.abs(stride) * -3.0 : 0;
-      const flip = (dir8 === 3 || dir8 === 4 || dir8 === 5);
-      const fireFrame = e.recoil > 0.45 ? 2 : (e.recoil > 0.08 ? 1 : 0);
-      const sheetBundle = (typeof ART_SHEET !== 'undefined') ? (ART_SHEET[artKey] || ART_SHEET[e.type]) : null;
-      const attackSheet = sheetBundle && !sheetBundle.img ? sheetBundle.attack : null;
-      const attackFps = (attackSheet && Number.isFinite(attackSheet.fps) && attackSheet.fps > 0) ? attackSheet.fps : 12;
-      const attackDuration = attackSheet && attackSheet.img
-        ? Math.max(0.001, (Number(attackSheet.frames) || 1) / attackFps)
-        : 0;
-      const attackElapsed = Number(e.attackAnimTime) || 0;
-      const attackPlaying = fireFrame > 0 || (attackDuration > 0 && attackElapsed > 0 && attackElapsed < attackDuration);
-      const animState = attackPlaying ? 'attack' : (moving ? 'walk' : 'idle');
-      const sheet = sheetBundle
-        ? (sheetBundle.img ? sheetBundle : (sheetBundle[animState] || sheetBundle.default || sheetBundle.idle || sheetBundle.walk || null))
-        : null;
-      const sheetRows = (sheet && sheet.rows) ? sheet.rows : 1;
-      const sheetDirection = resolveSpriteSheetDirection(effAng, sheetRows);
+      const _ua = resolveUnitAnimationState(e);
+      const { animState, sheet, sheetBundle, hasMultiFrameSheet, effAng, dir8, facingNorth, flip, moving, stride, fireFrame } = _ua;
+      const bob = (moving && !e.def.flying && !hasMultiFrameSheet) ? Math.abs(stride) * -3.0 : 0;
+      const sheetDirection = { rowIdx: _ua.rowIdx, mirrored: _ua.mirrored, direction32: _ua.direction32 };
       if (art || sheet) {
         c.save();
         if (e.cloakTimer > 0 || e.def.permCloak) c.globalAlpha = 0.42;
-        const rkScale = fireFrame === 2 ? 4.8 : (fireFrame === 1 ? 2.2 : 0);
+        const rkScale = hasMultiFrameSheet ? 0 : (fireFrame === 2 ? 4.8 : (fireFrame === 1 ? 2.2 : 0));
         const rkX = rkScale > 0 ? -Math.cos(effAng) * rkScale : 0;
         const rkY = rkScale > 0 ? -Math.sin(effAng) * rkScale : 0;
-        const dirOffY = facingNorth ? -1.5 : (dir8 === 1 || dir8 === 2 || dir8 === 3 ? 1.0 : 0);
+        const dirOffY = hasMultiFrameSheet ? 0 : (facingNorth ? -1.5 : (dir8 === 1 || dir8 === 2 || dir8 === 3 ? 1.0 : 0));
         c.translate(Math.floor(x + rkX), Math.floor(y + bob + hoverOff + rkY + dirOffY - 4));
-        if (moving && !e.def.flying && !(sheet && sheet.frames >= 2)) {
+        if (moving && !e.def.flying && !hasMultiFrameSheet) {
           c.rotate(stride * 0.075);
           const sq = 1 + Math.abs(stride) * 0.045;
           c.scale(sq, 1 / sq);
-        } else if (fireFrame === 2 && !e.def.flying && !(sheet && sheet.frames >= 2)) {
+        } else if (fireFrame === 2 && !e.def.flying && !hasMultiFrameSheet) {
           c.scale(1.06, 0.95);
         }
-        if (e.type === 'dropship') c.scale(0.68, 0.68);
+        if (e.type === 'dropship' && !sheet) c.scale(0.68, 0.68);
         if (e.def.zerg && !sheet) { const br = 1 + Math.sin(G.time * 5 + e.id) * 0.035; c.scale(br, 1 / br); }
         if (sheet ? sheetDirection.mirrored : flip) c.scale(-1, 1);
         if (sheet && sheet.img) {
-          const fTotal = Math.max(1, sheet.frames || 1);
-          const sheetFps = (Number.isFinite(sheet.fps) && sheet.fps > 0) ? sheet.fps : 12;
-          let fIdx = 0;
-          if (animState === 'attack') {
-            fIdx = sheetBundle && sheetBundle.attack
-              ? Math.min(fTotal - 1, Math.floor((Number(e.attackAnimTime) || 0) * sheetFps))
-              : (fTotal - 1);
-          } else if (animState === 'walk') {
-            fIdx = Math.floor((Number(e.walkAnimTime) || 0) * sheetFps) % fTotal;
-          } else {
-            fIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * sheetFps + (e.id || 0)) % fTotal) : 0;
-          }
+          const fIdx = _ua.frameIdx;
           const rowIdx = sheetDirection.rowIdx;
           const sc = (Number.isFinite(sheet.scale) && sheet.scale > 0) ? sheet.scale : 1;
           const dw = Math.max(1, Math.round(sheet.fw * sc));
@@ -6572,12 +6805,13 @@
   let _lastCdKey = '';
   function updateTopHud() {
     syncPauseBanner();
-    const cdKey = `${Math.ceil(G.scanCd || 0)}:${Math.ceil(G.macroCd || 0)}`;
+    const selLead = G.selectedIds.size > 0 ? getEntity([...G.selectedIds][0]) : null;
+    const larvaCnt = (selLead && selLead.type === 'hatchery') ? (selLead.larvaCount || 0) : -1;
+    const cdKey = `${Math.ceil(G.scanCd || 0)}:${Math.ceil(G.macroCd || 0)}:${Math.floor(G.minerals / 5)}:${Math.floor(G.gas / 5)}:${G.supplyUsed}:${G.supplyMax}:${larvaCnt}:${G.activeResearch ? 1 : 0}`;
     if (cdKey !== _lastCdKey) {
       _lastCdKey = cdKey;
-      if (G.selectedIds.size === 1) {
-        const s0 = getEntity([...G.selectedIds][0]);
-        if (s0 && s0.team === TEAM_PLAYER && (s0.type === 'cc' || s0.type === 'nexus' || s0.type === 'hatchery')) refreshHud();
+      if (selLead && selLead.team === TEAM_PLAYER && selLead.hp > 0 && (selLead.def.isBuilding || selLead.def.worker)) {
+        refreshHud();
       }
     }
     const minEl = document.getElementById('res-minerals'), gasEl = document.getElementById('res-gas');
@@ -6932,7 +7166,7 @@
       document.getElementById('unit-badges').innerHTML = (e.team === TEAM_ENEMY ? '<div class="upg-badge" style="border-color:#ff4848;color:#ff8888;">敌方目标</div>' : '') +
         `<div class="upg-badge" title="${aTip}">🛡 护甲 <span>${arm}</span> (Lv.${armLvl})</div>` +
         (dmg ? `<div class="upg-badge" title="${wTip}">⚔ ${wName} <span>${dmg}${e.def.airDmg ? ' / 空' + e.def.airDmg : ''}</span> (Lv.${atkLvl})</div>` : '') + (!e.def.isBuilding ? `<div class="upg-badge" style="border-color:#446880;color:#9cd8f8;" title="${sizeTip}${uDmgType ? ' | ' + dmgTypeTip : ''}">${uSize}${uDmgType ? '·' + uDmgType + '弹' : ''}</div>` : '') +
-        (e.def.isBuilding && e.maxMp > 0 ? `<div id="unit-mp-badge" class="upg-badge" style="border-color:#b858ff;color:#e098ff;">MP ${Math.floor(e.mp)}/${e.maxMp}</div>` : '') + ((!e.underConstruction && e.def.detector) ? (e.blinded ? '<div class="upg-badge" style="border-color:#ff6848;color:#ff9878;">👁 致盲失效</div>' : (e.stasisTimer > 0 || e.lockdownTimer > 0) ? '<div class="upg-badge" style="border-color:#ff6848;color:#ff9878;">👁 冰封/锁定失效</div>' : isBuildingPowered(e) ? '<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">👁 反隐侦测 (245)</div>' : '') : '') + ((() => { const sat = getWorkerSaturation(e); return sat ? `<div class="upg-badge" style="border-color:${sat.count > sat.max ? '#ffe058' : '#58f488'};color:${sat.count > sat.max ? '#ffe058' : '#78ff98'};">${sat.badge}</div>` : ''; })()) + (e.underConstruction ? (() => { const pct = Math.floor((e.buildProgress || 0) * 100); const rm = Math.round((e.def.minCost || 0) * 0.75), rg = Math.round((e.def.gasCost || 0) * 0.75); const halted = !e.def.protoss && !e.def.zerg && !hasActiveBuilder(e); return `<div class="upg-badge" style="border-color:${halted ? '#ff9838' : '#ffe058'};color:${halted ? '#ffb858' : '#ffe878'};">${halted ? `⏸ 施工暂停 ${pct}%（右键SCV继续）` : `🔨 建造中 ${pct}% · 取消退还 ${rm}矿${rg ? '/' + rg + '气' : ''}`}</div>`; })() : '') + (!e.underConstruction && !e.lifted && e.addon ? (() => { const ad = ADDON_DEFS[e.addon.id]; if (!e.addon.done) return `<div class="upg-badge" style="border-color:#ffe058;color:#ffe878;">🔧 加建${ad.cn} ${Math.floor((e.addon.progress || 0) * 100)}%</div>`; if (e.addon.id === 'silo') { const st = e.addon.nukeReady ? '<div class="upg-badge" style="border-color:#ff5248;color:#ff8878;">☢ 核弹就绪 (1/1)</div>' : e.addon.nukeArming ? `<div class="upg-badge" style="border-color:#ff9848;color:#ffb868;">☢ 装填中 ${Math.floor((e.addon.nukeProgress || 0) * 100)}%</div>` : ''; return `<div class="upg-badge" style="border-color:#e8b828;color:#ffe878;">☢ 附件:核弹发射井</div>${st}`; } return `<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">${ad.icon} 附件:${ad.cn} (${ad.bonusTxt})</div>`; })() : '') + (e.lifted ? '<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">✈ 浮空中</div>' + (e.landTarget ? `<div class="upg-badge" style="border-color:#58ff78;color:#88ff98;">🛬 飞往降落 (${Math.round(e.landTarget.x)},${Math.round(e.landTarget.y)})</div>` : '') : '') + ((!e.underConstruction && e.def.supplyAdd) ? `<div class="upg-badge" style="border-color:#48a8e8;color:#88e0ff;">${e.def.protoss ? '灵能' : (e.def.zerg ? '控制' : '供给')} +${e.def.supplyAdd}</div>` : '') + ((!e.underConstruction && e.type === 'pylon') ? (() => { const pw = G.entities.filter(o => o.team === e.team && o.hp > 0 && !o.underConstruction && (o.type === 'gateway' || o.type === 'cannon' || o.type === 'battery') && dist(e.x, e.y, o.x, o.y) <= 215).length; return `<div class="upg-badge" style="border-color:#58f4ff;color:#98f8ff;">⚡ 供能 ${pw} 栋</div>`; })() : '') + ((!e.underConstruction && e.def.protoss && (e.type === 'gateway' || e.type === 'cannon' || e.type === 'battery') && !isBuildingPowered(e)) ? '<div class="upg-badge" style="border-color:#ff5248;color:#ff8878;">⚡ 未供能 (需水晶塔)</div>' : '') + ((!e.underConstruction && e.type === 'hatchery') ? (() => { const lc = e.larvaCount || 0; const rem = lc < 3 ? ` (下只 ${Math.max(1, Math.ceil(9 - (e.larvaTimer || 0)))}s)` : ''; return `<div id="unit-larva-badge" class="upg-badge" style="border-color:#c868ff;color:#e8a8ff;">🪱 幼虫 ${lc}/3${rem}</div>`; })() : '') + ((e.def.isBuilding && !e.underConstruction && !e.lifted && e.rallyX !== undefined && ['cc','barracks','factory','starport','nexus','gateway','hatchery'].includes(e.type)) ? (() => { const rr = e.rallyResId ? G.resources.find(r => r.id === e.rallyResId && r.amount > 0) : null; return `<div class="upg-badge" style="border-color:${rr ? (rr.kind === 'mineral' ? '#48e8ff' : '#58ff78') : '#d8b448'};color:${rr ? (rr.kind === 'mineral' ? '#88f4ff' : '#88ff98') : '#ffe878'};">🚩 ${rr ? (rr.kind === 'mineral' ? '集结:矿脉' : '集结:瓦斯') : '集结:' + Math.round(e.rallyX) + ',' + Math.round(e.rallyY)}</div>`; })() : '') + (e.def.transportCap ? `<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">载员 ${e.cargo.length}/${e.def.transportCap} (${e.cargo.map(c => DEFS[c.type].cn.slice(0,2)).join('·')})</div>` : '') + (!e.def.isBuilding ? (() => {
+        (e.def.isBuilding && e.maxMp > 0 ? `<div id="unit-mp-badge" class="upg-badge" style="border-color:#b858ff;color:#e098ff;">MP ${Math.floor(e.mp)}/${e.maxMp}</div>` : '') + ((!e.underConstruction && e.def.detector) ? (e.blinded ? '<div class="upg-badge" style="border-color:#ff6848;color:#ff9878;">👁 致盲失效</div>' : (e.stasisTimer > 0 || e.lockdownTimer > 0) ? '<div class="upg-badge" style="border-color:#ff6848;color:#ff9878;">👁 冰封/锁定失效</div>' : isBuildingPowered(e) ? '<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">👁 反隐侦测 (245)</div>' : '') : '') + ((() => { const sat = getWorkerSaturation(e); return sat ? `<div class="upg-badge" style="border-color:${sat.count > sat.max ? '#ffe058' : '#58f488'};color:${sat.count > sat.max ? '#ffe058' : '#78ff98'};">${sat.badge}</div>` : ''; })()) + (e.underConstruction ? (() => { const pct = Math.floor((e.buildProgress || 0) * 100); const rm = Math.floor((e.def.minCost || 0) * 0.75), rg = Math.floor((e.def.gasCost || 0) * 0.75); const halted = !e.def.protoss && !e.def.zerg && !hasActiveBuilder(e); return `<div class="upg-badge" style="border-color:${halted ? '#ff9838' : '#ffe058'};color:${halted ? '#ffb858' : '#ffe878'};">${halted ? `⏸ 施工暂停 ${pct}%（右键SCV继续）` : `🔨 建造中 ${pct}% · 取消退还 ${rm}矿${rg ? '/' + rg + '气' : ''}`}</div>`; })() : '') + (!e.underConstruction && !e.lifted && e.addon ? (() => { const ad = ADDON_DEFS[e.addon.id]; if (!e.addon.done) return `<div class="upg-badge" style="border-color:#ffe058;color:#ffe878;">🔧 加建${ad.cn} ${Math.floor((e.addon.progress || 0) * 100)}%</div>`; if (e.addon.id === 'silo') { const st = e.addon.nukeReady ? '<div class="upg-badge" style="border-color:#ff5248;color:#ff8878;">☢ 核弹就绪 (1/1)</div>' : e.addon.nukeArming ? `<div class="upg-badge" style="border-color:#ff9848;color:#ffb868;">☢ 装填中 ${Math.floor((e.addon.nukeProgress || 0) * 100)}%</div>` : ''; return `<div class="upg-badge" style="border-color:#e8b828;color:#ffe878;">☢ 附件:核弹发射井</div>${st}`; } return `<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">${ad.icon} 附件:${ad.cn} (${ad.bonusTxt})</div>`; })() : '') + (e.lifted ? '<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">✈ 浮空中</div>' + (e.landTarget ? `<div class="upg-badge" style="border-color:#58ff78;color:#88ff98;">🛬 飞往降落 (${Math.round(e.landTarget.x)},${Math.round(e.landTarget.y)})</div>` : '') : '') + ((!e.underConstruction && e.def.supplyAdd) ? `<div class="upg-badge" style="border-color:#48a8e8;color:#88e0ff;">${e.def.protoss ? '灵能' : (e.def.zerg ? '控制' : '供给')} +${e.def.supplyAdd}</div>` : '') + ((!e.underConstruction && e.type === 'pylon') ? (() => { const pw = G.entities.filter(o => o.team === e.team && o.hp > 0 && !o.underConstruction && (o.type === 'gateway' || o.type === 'cannon' || o.type === 'battery') && dist(e.x, e.y, o.x, o.y) <= 215).length; return `<div class="upg-badge" style="border-color:#58f4ff;color:#98f8ff;">⚡ 供能 ${pw} 栋</div>`; })() : '') + ((!e.underConstruction && e.def.protoss && (e.type === 'gateway' || e.type === 'cannon' || e.type === 'battery') && !isBuildingPowered(e)) ? '<div class="upg-badge" style="border-color:#ff5248;color:#ff8878;">⚡ 未供能 (需水晶塔)</div>' : '') + ((!e.underConstruction && e.type === 'hatchery') ? (() => { const lc = e.larvaCount || 0; const rem = lc < 3 ? ` (下只 ${Math.max(1, Math.ceil(9 - (e.larvaTimer || 0)))}s)` : ''; return `<div id="unit-larva-badge" class="upg-badge" style="border-color:#c868ff;color:#e8a8ff;">🪱 幼虫 ${lc}/3${rem}</div>`; })() : '') + ((e.def.isBuilding && !e.underConstruction && !e.lifted && e.rallyX !== undefined && ['cc','barracks','factory','starport','nexus','gateway','hatchery'].includes(e.type)) ? (() => { const rr = e.rallyResId ? G.resources.find(r => r.id === e.rallyResId && r.amount > 0) : null; return `<div class="upg-badge" style="border-color:${rr ? (rr.kind === 'mineral' ? '#48e8ff' : '#58ff78') : '#d8b448'};color:${rr ? (rr.kind === 'mineral' ? '#88f4ff' : '#88ff98') : '#ffe878'};">🚩 ${rr ? (rr.kind === 'mineral' ? '集结:矿脉' : '集结:瓦斯') : '集结:' + Math.round(e.rallyX) + ',' + Math.round(e.rallyY)}</div>`; })() : '') + (e.def.transportCap ? `<div class="upg-badge" style="border-color:#58f4ff;color:#88f8ff;">载员 ${e.cargo.length}/${e.def.transportCap} (${e.cargo.map(c => DEFS[c.type].cn.slice(0,2)).join('·')})</div>` : '') + (!e.def.isBuilding ? (() => {
         const stMap = { gather: '采矿', returnCargo: '交矿', build: '建造', repair: '维修', attack: '接战', attackMove: '攻击移动', hold: '固守', patrol: '巡逻', move: '移动', idle: '待命' };
         const lbl = e.healTargetId ? '治疗中' : e.burrowed ? '潜地' : e.sieged ? '架设' : (e.cloakTimer > 0 || e.def.permCloak) ? '隐形' : (stMap[e.state] || '待命');
         const hg = (!e.def.flying && getElevation(e.x, e.y) > 0) ? '<div class="upg-badge" style="border-color:#c8a838;color:#ffe868;" title="高地掩体：低地远程攻击有 30% 几率 MISS">▲高地</div>' : '';
@@ -7012,7 +7246,7 @@
         bar.appendChild(fill);
         cell.appendChild(wf); cell.appendChild(bar);
         cell.addEventListener('click', ev => {
-          const liveSel = selList.filter(u => u.hp > 0 && getEntity(u.id));
+          const liveSel = [...G.selectedIds].map(id => getEntity(id)).filter(u => u && u.hp > 0);
           if (ev.shiftKey && (ev.ctrlKey || ev.metaKey)) {
             const rem = liveSel.filter(u => u.type !== e.type);
             if (rem.length > 0) G.selectedIds = new Set(rem.map(u => u.id));
@@ -7020,13 +7254,19 @@
             const same = liveSel.filter(u => u.type === e.type);
             if (same.length > 0) G.selectedIds = new Set(same.map(u => u.id));
           } else if (ev.shiftKey) {
-            if (G.selectedIds.size > 1) G.selectedIds.delete(e.id);
+            const rem = liveSel.filter(u => u.id !== e.id);
+            if (rem.length > 0) G.selectedIds = new Set(rem.map(u => u.id));
           } else {
             const cur = getEntity(e.id);
             if (cur && cur.hp > 0) G.selectedIds = new Set([cur.id]);
-            else G.selectedIds.delete(e.id);
+            else G.selectedIds = new Set(liveSel.filter(u => u.id !== e.id).map(u => u.id));
           }
-          SFX.click(); recordAction(); refreshHud();
+          const nextLead = getEntity([...G.selectedIds][0]);
+          G.activeSubType = nextLead ? nextLead.type : null;
+          G.buildSubMenu = false;
+          G.cmdMode = 'normal';
+          G.pendingBuild = null;
+          SFX.click(); recordAction(); refreshHud(); renderPortrait();
         });
         grid.appendChild(cell);
       });
@@ -7048,7 +7288,7 @@
     }
 
     if (primary.def.isBuilding && primary.underConstruction) {
-      const rm = Math.round((primary.def.minCost || 0) * 0.75), rg = Math.round((primary.def.gasCost || 0) * 0.75);
+      const rm = Math.floor((primary.def.minCost || 0) * 0.75), rg = Math.floor((primary.def.gasCost || 0) * 0.75);
       if (!primary.def.protoss && !primary.def.zerg) {
         const activeB = hasActiveBuilder(primary);
         slots[0] = {
@@ -7072,16 +7312,24 @@
           if (primary.hp <= 0 || !primary.underConstruction) return;
           G.minerals += rm; G.gas += rg;
           G.floatTexts.push({ x: primary.x, y: primary.y - 20, text: `+${rm}矿${rg ? ` +${rg}气` : ''}`, color: '#78f4ff', life: 1.1 });
-          G.entities.forEach(w => { if (w.buildTargetId === primary.id) { w.buildTargetId = null; w.state = 'idle'; } });
+          G.entities.forEach(w => {
+            if (w.buildTargetId === primary.id) {
+              w.buildTargetId = null; w.state = 'idle'; w.tx = w.x; w.ty = w.y; w.waypoints = [];
+            }
+          });
           if (primary.type === 'refinery') G.resources.forEach(r => { if (r.refineryId === primary.id) r.refineryId = null; });
           const wasZerg = !!primary.def.zerg, px = primary.x, py = primary.y, pTeam = primary.team;
           primary.hp = 0; primary.underConstruction = false;
           G.selectedIds.delete(primary.id);
+          for (let cg = 1; cg <= 9; cg++) {
+            if (Array.isArray(G.controlGroups[cg])) G.controlGroups[cg] = G.controlGroups[cg].filter(id => id !== primary.id);
+          }
+          G.cmdMode = 'normal'; G.buildSubMenu = false; G.pendingBuild = null;
           G.entities = G.entities.filter(e => e.id !== primary.id);
           if (wasZerg) spawnEntity('drone', px, py, pTeam);
-          SFX.click(); recordAction(); updateSupply();
+          SFX.click(); recordAction(); updateSupply(); updateCgTabs();
           addAlert(`↩ 已取消建造 ${primary.def.cn}（退还 ${rm} 矿${rg ? ' / ' + rg + ' 气' : ''}${wasZerg ? ' · 返还 1 名工蜂' : ''}）`, 'info');
-          updateTopHud(); refreshHud();
+          updateTopHud(); refreshHud(); renderPortrait();
         }
       };
       return slots;
@@ -7809,10 +8057,13 @@
     const sel0 = [...G.selectedIds].map(getEntity).find(Boolean);
     const noLarva = sel0 && sel0.type === 'hatchery' && (sel0.larvaCount || 0) <= 0;
     const unpowered = sel0 && sel0.def.isBuilding && sel0.def.protoss && !isBuildingPowered(sel0);
+    const frozen = sel0 && sel0.stasisTimer > 0;
+    const qFull = sel0 && sel0.def.isBuilding && sel0.type !== 'hatchery' && Array.isArray(sel0.queue) && sel0.queue.length >= 5;
     const spd = sel0 ? getBuildingProdSpeed(sel0) : 1;
     const effTime = ((d.buildTime || 6) / spd).toFixed(1);
     const timeTxt = spd > 1.01 ? ` · 耗时 ${effTime}s (原${(d.buildTime || 6).toFixed(1)}s ×${spd.toFixed(2)})` : ` · 耗时 ${(d.buildTime || 6).toFixed(1)}s`;
-    return { iconKind, label: d.cn.slice(0, 4), minCost: d.minCost, gasCost: d.gasCost, key: 'Key' + keyLetter, keyText: keyLetter, disabled: noLarva || unpowered, tip: `训练 ${d.cn}：${d.minCost} 矿` + (d.gasCost ? ` · ${d.gasCost} 气` : '') + ` · ${d.supply} 人口` + timeTxt + (unpowered ? '（⚡ 未供能：需水晶塔）' : noLarva ? '（⚠ 幼虫耗尽）' : ''), fn: () => queueUnitTraining(unitType) };
+    const disReason = frozen ? '（❄ 冰封中）' : unpowered ? '（⚡ 未供能：需水晶塔）' : noLarva ? '（⚠ 幼虫耗尽）' : qFull ? '（队列已满 5/5）' : '';
+    return { iconKind, label: d.cn.slice(0, 4), minCost: d.minCost, gasCost: d.gasCost, key: 'Key' + keyLetter, keyText: keyLetter, disabled: noLarva || unpowered || frozen || qFull, tip: `训练 ${d.cn}：${d.minCost} 矿` + (d.gasCost ? ` · ${d.gasCost} 气` : '') + ` · ${d.supply} 人口` + timeTxt + disReason, fn: () => queueUnitTraining(unitType) };
   }
   function makeUpgradeCmd(kind, keyLetter, label) {
     const lore = getRaceUpgradeLore(kind, G.race);
@@ -7967,9 +8218,23 @@
     refreshHud();
   }
 
+  const BUILDING_TRAINS = {
+    cc: ['scv'],
+    barracks: ['marine', 'firebat', 'medic', 'ghost'],
+    factory: ['vulture', 'tank', 'goliath'],
+    starport: ['wraith', 'dropship', 'vessel', 'valkyrie', 'battlecruiser'],
+    nexus: ['probe'],
+    gateway: ['zealot', 'dragoon', 'templar', 'darktemplar', 'archon', 'darkarchon', 'observer', 'carrier', 'arbiter', 'corsair', 'reaver', 'shuttle', 'scout'],
+    hatchery: ['drone', 'zergling', 'hydralisk', 'mutalisk', 'guardian', 'devourer', 'scourge', 'queen', 'overlord', 'lurker', 'ultralisk', 'defiler']
+  };
+  function buildingCanTrain(b, unitType) {
+    if (!b || !b.def || !b.def.isBuilding) return false;
+    const list = BUILDING_TRAINS[b.type];
+    return !list || list.includes(unitType);
+  }
   function queueUnitTraining(unitType) {
-    const sel = [...G.selectedIds].map(getEntity).filter(e => e && e.team === TEAM_PLAYER && e.def.isBuilding && !e.underConstruction && !e.lifted && (!e.def.protoss || e.type === 'nexus' || e.type === 'pylon' || isBuildingPowered(e)));
-    if (sel.length === 0) { SFX.error(); addAlert('⚠ 所选建筑已升空或未供能，无法生产！', 'warn'); return; }
+    const sel = [...G.selectedIds].map(getEntity).filter(e => e && e.hp > 0 && e.team === TEAM_PLAYER && e.def.isBuilding && !e.underConstruction && !e.lifted && !(e.stasisTimer > 0) && buildingCanTrain(e, unitType) && (!e.def.protoss || e.type === 'nexus' || e.type === 'pylon' || isBuildingPowered(e)));
+    if (sel.length === 0) { SFX.error(); addAlert('⚠ 所选建筑已升空、未供能、冰封或无法生产该兵种！', 'warn'); return; }
     const hatches = sel.filter(e => e.type === 'hatchery');
     const b = hatches.length > 0
       ? hatches.slice().sort((a, x) => (x.larvaCount || 0) - (a.larvaCount || 0))[0]
@@ -7998,7 +8263,7 @@
       SFX.click();
     }
     updateSupply();
-    G.portraitTalk = 0.8; recordAction(); refreshHud();
+    G.portraitTalk = 0.8; recordAction(); updateTopHud(); refreshHud();
   }
 
   function cancelQueueItem(b, idx) {
@@ -8010,7 +8275,7 @@
       G.minerals += uDef.minCost; G.gas += uDef.gasCost;
       updateSupply(); SFX.click(); recordAction();
       addAlert(`↩ 已取消孵化 ${uDef.cn}（退还 ${uDef.minCost} 矿${uDef.gasCost ? ' / ' + uDef.gasCost + ' 气' : ''}）`, 'info');
-      refreshHud(); return;
+      updateTopHud(); refreshHud(); return;
     }
     if (!b.queue[idx]) return;
     const uDef = DEFS[b.queue[idx]];
@@ -8018,7 +8283,7 @@
     G.minerals += uDef.minCost; G.gas += uDef.gasCost;
     updateSupply(); SFX.click(); recordAction();
     addAlert(`↩ 已取消训练 ${uDef.cn}（退还 ${uDef.minCost} 矿${uDef.gasCost ? ' / ' + uDef.gasCost + ' 气' : ''}）`, 'info');
-    refreshHud();
+    updateTopHud(); refreshHud();
   }
 
   function canLandBuildingAt(b, gx, gy) {
@@ -8654,11 +8919,7 @@
   canvas.addEventListener('pointerdown', e => {
     SFX.unlock();
     if (!G.running || G.paused) return;
-    const p = screenToWorld(e.clientX, e.clientY);
-    G.mouseScreen.x = p.sx; G.mouseScreen.y = p.sy;
-    G.mouseClient.x = e.clientX; G.mouseClient.y = e.clientY;
-    G.mouseMovedAt = performance.now();
-    G.mouseWorld.x = p.wx; G.mouseWorld.y = p.wy;
+    const p = updatePointerScreenCoords(e.clientX, e.clientY, 'pointerdown', e.isTrusted, e.buttons ?? 1) || screenToWorld(e.clientX, e.clientY);
 
     if (e.button === 2) {
       if (G.cmdMode !== 'normal') { cancelModes(); SFX.click(); addAlert('已取消当前指令', 'info'); return; }
@@ -8690,7 +8951,7 @@
     canvas.setPointerCapture(e.pointerId);
   });
 
-  function updatePointerScreenCoords(clientX, clientY) {
+  function updatePointerScreenCoords(clientX, clientY, evType = 'pointermove', isTrusted = false, buttons = 0) {
     const rect = canvas.getBoundingClientRect();
     const inside = rect.width > 0 && rect.height > 0 &&
       clientX >= rect.left && clientX <= rect.right &&
@@ -8707,24 +8968,44 @@
     G.mouseScreen.x = p.sx; G.mouseScreen.y = p.sy;
     G.mouseClient.x = clientX; G.mouseClient.y = clientY;
     G.mouseWorld.x = p.wx; G.mouseWorld.y = p.wy;
+    let hitTag = 'canvas';
+    try {
+      const h = (typeof document.elementFromPoint === 'function') ? document.elementFromPoint(clientX, clientY) : null;
+      if (h) hitTag = (h.tagName || '').toLowerCase() + (h.id ? '#' + h.id : '') + (h.className && typeof h.className === 'string' ? '.' + h.className.trim().split(/\s+/)[0] : '');
+    } catch (_) {}
+    G.lastPointerInfo = { type: evType, isTrusted: !!isTrusted, buttons: Number(buttons || 0), clientX, clientY, sx: p.sx, sy: p.sy, hitTag, ts: performance.now() };
     return p;
   }
-  function clearPointerViewport() {
+  function clearPointerViewport(ev) {
     G.mouseInViewport = false;
     G.mouseScreen.x = -100; G.mouseScreen.y = -100;
     G.mouseClient.x = -100; G.mouseClient.y = -100;
+    G.edgeScrollCandidate = '';
+    G.edgeScrollSince = 0;
+    G.edgeScrollArmed = false;
+    G.miniDragging = false;
+    G.lastPointerInfo = { type: (ev && ev.type) ? ev.type : 'leave', isTrusted: !!(ev && ev.isTrusted), buttons: 0, clientX: -100, clientY: -100, sx: -100, sy: -100, hitTag: 'outside', ts: performance.now() };
   }
   window.addEventListener('pointermove', e => {
-    const p = updatePointerScreenCoords(e.clientX, e.clientY);
+    const p = updatePointerScreenCoords(e.clientX, e.clientY, 'pointermove', e.isTrusted, e.buttons || 0);
     if (!p || !G.drag.active) return;
     if (G.drag.panning) {
       G.camX = clamp(G.drag.startCamX - (e.clientX - G.drag.startClientX), 0, Math.max(0, MAP_W - G.viewW));
       G.camY = clamp(G.drag.startCamY - (e.clientY - G.drag.startClientY), 0, getMaxCameraY());
     } else { G.drag.x2 = p.sx; G.drag.y2 = p.sy; }
   });
-  window.addEventListener('mousemove', e => { updatePointerScreenCoords(e.clientX, e.clientY); });
+  window.addEventListener('mousemove', e => { updatePointerScreenCoords(e.clientX, e.clientY, 'mousemove', e.isTrusted, e.buttons || 0); });
   window.addEventListener('blur', clearPointerViewport);
+  window.addEventListener('pointercancel', clearPointerViewport);
   document.addEventListener('mouseleave', clearPointerViewport);
+  document.addEventListener('pointerleave', clearPointerViewport);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearPointerViewport({ type: 'visibilitychange' }); });
+  document.addEventListener('fullscreenchange', () => {
+    clearPointerViewport({ type: 'fullscreenchange' });
+    G.mapViewportH = getMapViewportHeight();
+    G.camX = clamp(G.camX, 0, Math.max(0, MAP_W - G.viewW));
+    G.camY = clamp(G.camY, 0, getMaxCameraY());
+  });
   if (document.documentElement) document.documentElement.addEventListener('mouseleave', clearPointerViewport);
 
   canvas.addEventListener('pointerup', e => {
@@ -8871,9 +9152,11 @@
     document.getElementById('btn-mini-ping').classList.toggle('active', G.cmdMode === 'ping');
     if (G.cmdMode === 'ping') addAlert('📡 信号模式：左键点击小地图或战场标记 5 秒战术信号！', 'info');
   });
-  miniCanvas.addEventListener('pointerdown', e => { SFX.unlock(); miniDrag = (e.button !== 2 && !e.altKey && G.cmdMode === 'normal'); handleMinimap(e); });
+  miniCanvas.addEventListener('pointerdown', e => { SFX.unlock(); miniDrag = (e.button !== 2 && !e.altKey && G.cmdMode === 'normal'); G.miniDragging = !!miniDrag; handleMinimap(e); });
   window.addEventListener('pointermove', e => { G.miniDragging = !!miniDrag; if (miniDrag) handleMinimap(e); });
-  window.addEventListener('pointerup', () => { miniDrag = false; });
+  window.addEventListener('pointerup', () => { miniDrag = false; G.miniDragging = false; });
+  window.addEventListener('pointercancel', () => { miniDrag = false; G.miniDragging = false; });
+  window.addEventListener('blur', () => { miniDrag = false; G.miniDragging = false; });
 
   const cheatBar = document.getElementById('cheat-bar');
   const cheatInput = document.getElementById('cheat-input');
@@ -8911,6 +9194,13 @@
     G.keys[e.code] = true;
     if (!G.running) return;
     if (e.code === 'Enter' && !G.paused) { e.preventDefault(); cheatBar.classList.add('visible'); cheatInput.focus(); return; }
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+      e.preventDefault();
+      G.edgeDiagPinned = !G.edgeDiagPinned;
+      const pEl = document.getElementById('edge-diag-panel');
+      if (pEl) pEl.style.display = G.edgeDiagPinned ? 'block' : 'none';
+      return;
+    }
     if (e.code === 'F9') { e.preventDefault(); e.stopPropagation(); const mo = document.getElementById('modal-objectives'); if (mo && mo.style.display === 'block') closeObjectivesModal(); else openObjectivesModal(); return; }
     if (e.code === 'F11') { e.preventDefault(); e.stopPropagation(); const ml = document.getElementById('modal-log'); if (ml && ml.style.display === 'block') closeMessageLogModal(); else openMessageLogModal(); return; }
     if (e.code === 'F10') { e.preventDefault(); openGameMenu(); return; }
@@ -9050,11 +9340,15 @@
           : [...ents.filter(u => u.type !== types[0]), ...ents.filter(u => u.type === types[0])];
         G.selectedIds = new Set(reordered.map(u => u.id));
         const lead = reordered[0];
+        G.activeSubType = lead ? lead.type : null;
         if (lead) G.floatTexts.push({ x: lead.x, y: lead.y - 24, text: `▸ ${lead.def.cn}`, color: '#78f4ff', life: 0.75 });
       } else {
         const arr = [...G.selectedIds]; arr.push(arr.shift()); G.selectedIds = new Set(arr);
+        const lead = getEntity(arr[0]);
+        G.activeSubType = lead ? lead.type : null;
       }
-      SFX.click(); recordAction(); refreshHud(); return;
+      G.buildSubMenu = false; G.cmdMode = 'normal'; G.pendingBuild = null;
+      SFX.click(); recordAction(); refreshHud(); renderPortrait(); return;
     }
 
     if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].includes(e.code)) {
@@ -9506,30 +9800,30 @@
     startBuildPlacement(bType);
   });
   const LOCAL_AUDIO_SLOTS = [
-    { key: 'bgm_terran',  label: '人族 BGM (Terran · 支持多首轮播)',   preview: () => { SFX.unlock(); if (!SFX.customBgmUrls.bgm_terran) { SFX.tone(82.4, 0.28, 'sawtooth', 0.05); SFX.tone(329.6, 0.24, 'sawtooth', 0.03, 392, 0.08); } else { new Audio(SFX.customBgmUrls.bgm_terran).play().catch(()=>{}); } } },
-    { key: 'bgm_protoss', label: '星灵 BGM (Protoss · 支持多首轮播)',  preview: () => { SFX.unlock(); if (!SFX.customBgmUrls.bgm_protoss) { SFX.tone(220, 0.5, 'triangle', 0.04); SFX.tone(329.6, 0.45, 'sine', 0.03, 330, 0.05); } else { new Audio(SFX.customBgmUrls.bgm_protoss).play().catch(()=>{}); } } },
-    { key: 'bgm_zerg',    label: '异虫 BGM (Zerg · 支持多首轮播)',     preview: () => { SFX.unlock(); if (!SFX.customBgmUrls.bgm_zerg) { SFX.tone(55, 0.42, 'sawtooth', 0.05, 51.9); SFX.noise(0.08, 0.03, 860); } else { new Audio(SFX.customBgmUrls.bgm_zerg).play().catch(()=>{}); } } },
-    { key: 'rifle',       label: '机枪兵 C-14 高斯步枪', preview: () => { SFX.unlock(); SFX.rifle(); } },
-    { key: 'flame',       label: '火蝠喷火音效 (Perdition)', preview: () => { SFX.unlock(); SFX.flame(); } },
-    { key: 'cannon',      label: '攻城坦克火炮',         preview: () => { SFX.unlock(); SFX.cannon(); } },
-    { key: 'slash',       label: '狂热者灵能刃',         preview: () => { SFX.unlock(); SFX.slash(); } },
-    { key: 'acid',        label: '异虫酸液/尖刺',        preview: () => { SFX.unlock(); SFX.acid(); } },
-    { key: 'explode',     label: '单位/建筑爆炸音效',    preview: () => { SFX.unlock(); SFX.explode(); } },
-    { key: 'stim',        label: '兴奋剂注射音效 (Stimpack)', preview: () => { SFX.unlock(); SFX.stim(); } },
-    { key: 'yamato',      label: '大和炮充能发射 (Yamato)', preview: () => { SFX.unlock(); SFX.yamato(); } },
-    { key: 'storm',       label: '灵能风暴 (Psionic Storm)', preview: () => { SFX.unlock(); SFX.storm(); } },
-    { key: 'nukeWarn',    label: '核弹发射警报 (Nuclear Launch)', preview: () => { SFX.unlock(); SFX.nukeWarn(); } },
-    { key: 'nukeBoom',    label: '核弹引爆音效 (Nuke Impact)', preview: () => { SFX.unlock(); SFX.nukeBoom(); } },
-    { key: 'siege',       label: '坦克架起/收起 (Siege Mode)', preview: () => { SFX.unlock(); SFX.siege(); } },
-    { key: 'liftoff',     label: '人族建筑起降 (Lift Off)', preview: () => { SFX.unlock(); SFX.liftoff(); } },
-    { key: 'burrow',      label: '异虫潜地/出土 (Burrow)', preview: () => { SFX.unlock(); SFX.burrow(); } },
-    { key: 'warp',        label: '星灵折跃音效 (Warp In)', preview: () => { SFX.unlock(); SFX.warp(); } },
-    { key: 'photon',      label: '光子炮台射击 (Photon)', preview: () => { SFX.unlock(); SFX.photon(); } },
-    { key: 'laser',       label: '空军激光射击 (Laser)', preview: () => { SFX.unlock(); SFX.laser(); } },
-    { key: 'missile',     label: '防空导弹发射 (Missile)', preview: () => { SFX.unlock(); SFX.missile(); } },
-    { key: 'click',       label: 'UI 点击音效',          preview: () => { SFX.unlock(); SFX.click(); } },
-    { key: 'place',       label: '建筑放置音效',         preview: () => { SFX.unlock(); SFX.place(); } },
-    { key: 'ready',       label: '建造/训练完成音',      preview: () => { SFX.unlock(); SFX.ready(); } },
+    { key: 'bgm_terran',  label: '人族 BGM (Terran · 支持多首轮播)',   preview: () => SFX.previewBgmSlot('bgm_terran') },
+    { key: 'bgm_protoss', label: '星灵 BGM (Protoss · 支持多首轮播)',  preview: () => SFX.previewBgmSlot('bgm_protoss') },
+    { key: 'bgm_zerg',    label: '异虫 BGM (Zerg · 支持多首轮播)',     preview: () => SFX.previewBgmSlot('bgm_zerg') },
+    { key: 'rifle',       label: '机枪兵 C-14 高斯步枪', preview: () => SFX.previewSfxSlot('rifle', () => SFX.rifle()) },
+    { key: 'flame',       label: '火蝠喷火音效 (Perdition)', preview: () => SFX.previewSfxSlot('flame', () => SFX.flame()) },
+    { key: 'cannon',      label: '攻城坦克火炮',         preview: () => SFX.previewSfxSlot('cannon', () => SFX.cannon()) },
+    { key: 'slash',       label: '狂热者灵能刃',         preview: () => SFX.previewSfxSlot('slash', () => SFX.slash()) },
+    { key: 'acid',        label: '异虫酸液/尖刺',        preview: () => SFX.previewSfxSlot('acid', () => SFX.acid()) },
+    { key: 'explode',     label: '单位/建筑爆炸音效',    preview: () => SFX.previewSfxSlot('explode', () => SFX.explode()) },
+    { key: 'stim',        label: '兴奋剂注射音效 (Stimpack)', preview: () => SFX.previewSfxSlot('stim', () => SFX.stim()) },
+    { key: 'yamato',      label: '大和炮充能发射 (Yamato)', preview: () => SFX.previewSfxSlot('yamato', () => SFX.yamato()) },
+    { key: 'storm',       label: '灵能风暴 (Psionic Storm)', preview: () => SFX.previewSfxSlot('storm', () => SFX.storm()) },
+    { key: 'nukeWarn',    label: '核弹发射警报 (Nuclear Launch)', preview: () => SFX.previewSfxSlot('nukeWarn', () => SFX.nukeWarn()) },
+    { key: 'nukeBoom',    label: '核弹引爆音效 (Nuke Impact)', preview: () => SFX.previewSfxSlot('nukeBoom', () => SFX.nukeBoom()) },
+    { key: 'siege',       label: '坦克架起/收起 (Siege Mode)', preview: () => SFX.previewSfxSlot('siege', () => SFX.siege()) },
+    { key: 'liftoff',     label: '人族建筑起降 (Lift Off)', preview: () => SFX.previewSfxSlot('liftoff', () => SFX.liftoff()) },
+    { key: 'burrow',      label: '异虫潜地/出土 (Burrow)', preview: () => SFX.previewSfxSlot('burrow', () => SFX.burrow()) },
+    { key: 'warp',        label: '星灵折跃音效 (Warp In)', preview: () => SFX.previewSfxSlot('warp', () => SFX.warp()) },
+    { key: 'photon',      label: '光子炮台射击 (Photon)', preview: () => SFX.previewSfxSlot('photon', () => SFX.photon()) },
+    { key: 'laser',       label: '空军激光射击 (Laser)', preview: () => SFX.previewSfxSlot('laser', () => SFX.laser()) },
+    { key: 'missile',     label: '防空导弹发射 (Missile)', preview: () => SFX.previewSfxSlot('missile', () => SFX.missile()) },
+    { key: 'click',       label: 'UI 点击音效',          preview: () => SFX.previewSfxSlot('click', () => SFX.click()) },
+    { key: 'place',       label: '建筑放置音效',         preview: () => SFX.previewSfxSlot('place', () => SFX.place()) },
+    { key: 'ready',       label: '建造/训练完成音',      preview: () => SFX.previewSfxSlot('ready', () => SFX.ready()) },
     { key: 'voice_scv',           label: '单位语音：SCV 工程车 (SCV)',         preview: () => { SFX.unlock(); if (!SFX.playUnitVoice('scv', 'what', 0.85)) showRadioSubtitle('SCV', '"SCV good to go, sir!"（当前无本地原声）'); } },
     { key: 'voice_marine',        label: '单位语音：机枪兵 (Marine)',          preview: () => { SFX.unlock(); if (!SFX.playUnitVoice('marine', 'what', 0.85)) showRadioSubtitle('机枪兵', '"You wanna piece of me, boy?"（当前无本地原声）'); } },
     { key: 'voice_firebat',       label: '单位语音：火蝠 (Firebat)',           preview: () => { SFX.unlock(); if (!SFX.playUnitVoice('firebat', 'what', 0.85)) showRadioSubtitle('火蝠', '"Need a light?"（当前无本地原声）'); } },
@@ -9583,14 +9877,14 @@
     box.innerHTML = LOCAL_AUDIO_SLOTS.map(s => {
       const loaded = getVoiceSlotSummary(s.key);
       const prov = getSlotSampleProvenance(s.key);
-      const hashShort = prov && prov.digest ? ` · ${prov.digest.slice(0, 15)}…` : '';
-      const isCesp = prov && prov.sourceType === 'user_local_cesp_manifest';
+      const hashShort = prov && prov.digest ? ` · ${escapeHtml(prov.digest.slice(0, 15))}…` : '';
+      const isCesp = prov && (prov.sourceType === 'user_local_cesp_manifest' || prov.sourceType === 'user_local_cesp_folder');
       const srcLabel = isCesp
-        ? `📦 社区 CESP 包${prov.manifestLicense ? ' (' + prov.manifestLicense + '，非暴雪授权)' : '（非暴雪授权）'}`
-        : '📂 用户本机文件（来源由用户自证）';
+        ? `📦 社区 CESP 包${prov.manifestLicense ? ' (' + escapeHtml(prov.manifestLicense) + '，非暴雪授权)' : '（非暴雪授权）'}`
+        : '📂 用户本机文件（未核验来源）';
       const badge = loaded
-        ? `<span style="color:${isCesp ? '#ffd878' : '#68ff88'};">${srcLabel}: ${loaded}${hashShort}</span>`
-        : (s.key.startsWith('voice_') ? `<span style="color:#d8a888;">⚠ 未载入本地语音（仅字幕 · 支持 ready/what/yes/pissed 语音池）</span>` : `<span style="color:#d8a888;">⚠ 未载入本地音频（占位提示音，非原作）</span>`);
+        ? `<span style="color:${isCesp ? '#ffd878' : '#68ff88'};">${srcLabel}: ${escapeHtml(loaded)}${hashShort}</span>`
+        : (s.key.startsWith('voice_') ? `<span style="color:#d8a888;">⚠ 原版音频未导入（仅字幕 · 支持 ready/what/yes/pissed 语音池）</span>` : `<span style="color:#d8a888;">⚠ 原版音频未导入（保持静音，不使用合成音冒充）</span>`);
       return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;background:#0a141c;border:1px solid ${loaded ? (isCesp ? '#a88438' : '#3a8848') : '#2c465c'};font-size:10.5px;">` +
         `<div style="flex:1;min-width:0;"><b style="color:#e8f8ff;">${s.label}</b><div style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${badge}</div></div>` +
         `<button type="button" class="mini-btn" data-prev-slot="${s.key}">▶ 试听</button>` +
@@ -9602,7 +9896,7 @@
       const loadedCnt = LOCAL_AUDIO_SLOTS.filter(s => !!getVoiceSlotSummary(s.key)).length;
       const allRecs = Object.values(SFX.customProvenanceList || {});
       const totalFiles = allRecs.length;
-      const cespFiles = allRecs.filter(r => r && r.sourceType === 'user_local_cesp_manifest').length;
+      const cespFiles = allRecs.filter(r => r && (r.sourceType === 'user_local_cesp_manifest' || r.sourceType === 'user_local_cesp_folder')).length;
       if (totalFiles === 0) {
         stEl.style.background = '#261212'; stEl.style.borderColor = '#c85848'; stEl.style.color = '#ffb8a8';
         stEl.innerHTML = `⚠ <b>原版音乐/音效状态：未完成、未验证</b>（已载入 0/${LOCAL_AUDIO_SLOTS.length} 核心槽、0 个本机音频；本工程不含任何暴雪版权资产，未载入槽位仅为占位提示音）。`;
@@ -9644,19 +9938,24 @@
     }
     return null;
   }
+  const UI_SFX_KEYS = new Set(['click', 'place', 'ready']);
+  const WEAPON_SFX_KEYS = new Set(['rifle', 'flame', 'cannon', 'slash', 'acid', 'explode', 'stim', 'yamato', 'storm', 'nukeWarn', 'nukeBoom', 'siege', 'liftoff', 'burrow', 'warp', 'photon', 'laser', 'missile']);
+  function classifyAudioSlotCategory(slotKey) {
+    const k = String(slotKey || '');
+    if (k.startsWith('bgm_')) return 'bgm';
+    if (UI_SFX_KEYS.has(k)) return 'ui_sfx';
+    if (WEAPON_SFX_KEYS.has(k)) return 'weapon_sfx';
+    if (k.startsWith('voice_community_')) return 'community_voice';
+    if (k.startsWith('voice_')) return 'unit_voice';
+    return 'unknown';
+  }
   function matchOriginalAudioSlot(filename) {
     const n = String(filename || '').toLowerCase().split(/[\\/]/).pop() || '';
-    const nonVoiceRules = [
-      ['bgm_terran', /^(?:bgm_)?terran[1-4](?:\.|_|$)|^bgm_terran/], ['bgm_protoss', /^(?:bgm_)?protoss[1-4](?:\.|_|$)|^bgm_protoss/], ['bgm_zerg', /^(?:bgm_)?zerg[1-4](?:\.|_|$)|^bgm_zerg/],
-      ['rifle', /rifle|gauss|tmafir/], ['flame', /flame|perdition|tfbfir/], ['cannon', /cannon|siege_fire|ttafir/],
-      ['slash', /slash|psiblade|pzeatt/], ['acid', /acid|spine|zhyatt/], ['explode', /explode|explo|boom/],
-      ['stim', /stim|tmastr/], ['yamato', /yamato|tbayam/], ['storm', /psistorm|phtsto|storm/],
-      ['nukeWarn', /nukewarn|nuclear.*launch|tadupd07/], ['nukeBoom', /nukeboom|nukehit|tnsnuk/],
-      ['siege', /siegemode|ttatra/], ['liftoff', /liftoff|tblift/], ['burrow', /burrow|zbur/],
-      ['warp', /warpin|pwarp/], ['photon', /photon|pphfir/], ['laser', /laser|twrfir/], ['missile', /missile|tgofir/],
-      ['click', /click|mousedown|button/], ['place', /place|build_place/]
+    const bgmRules = [
+      ['bgm_terran', /^bgm_terran|^(?:bgm[_\-\s]?)?terran[_\-\s]?[1-4](?:\.|_|-|\s|$)/],
+      ['bgm_protoss', /^bgm_protoss|^(?:bgm[_\-\s]?)?protoss[_\-\s]?[1-4](?:\.|_|-|\s|$)/],
+      ['bgm_zerg', /^bgm_zerg|^(?:bgm[_\-\s]?)?zerg[_\-\s]?[1-4](?:\.|_|-|\s|$)/]
     ];
-    for (const [k, re] of nonVoiceRules) { if (re.test(n)) return k; }
     const voiceUnitRules = [
       ['scv', /voice_scv|scv_|^tsc/], ['marine', /voice_marine|marine_|^tma/], ['firebat', /voice_firebat|firebat_|^tfb/],
       ['medic', /voice_medic|medic_|^tmd/], ['vulture', /voice_vulture|vulture_|^tvu/], ['tank', /voice_tank|tank_|^tta/],
@@ -9675,6 +9974,30 @@
       ['queen', /voice_queen|^zqu/], ['overlord', /voice_overlord|^zov/], ['lurker', /voice_lurker|lurker_|^zlu/],
       ['ultralisk', /voice_ultralisk|ultralisk_|^zul/], ['defiler', /voice_defiler|^zde/]
     ];
+    // 1. Explicit voice_* filenames stay strictly in unit voice slots (never cross-slot into weapon/combat SFX like storm/rifle/siege)
+    if (n.startsWith('voice_')) {
+      for (const [unit, re] of voiceUnitRules) {
+        if (re.test(n)) {
+          const sub = detectVoiceSubCategory(n);
+          return sub ? `voice_${unit}_${sub}` : `voice_${unit}`;
+        }
+      }
+      return null;
+    }
+    // 2. Explicit BGM patterns stay strictly in bgm_* slots
+    for (const [k, re] of bgmRules) { if (re.test(n)) return k; }
+    // 3. Weapon / combat SFX & UI SFX
+    const nonVoiceRules = [
+      ['rifle', /rifle|gauss|tmafir/], ['flame', /flame|perdition|tfbfir/], ['cannon', /cannon|siege_fire|ttafir/],
+      ['slash', /slash|psiblade|pzeatt/], ['acid', /acid|spine|zhyatt/], ['explode', /explode|explo|boom/],
+      ['stim', /stim|tmastr/], ['yamato', /yamato|tbayam/], ['storm', /psistorm|phtsto|storm/],
+      ['nukeWarn', /nukewarn|nuclear.*launch|tadupd07/], ['nukeBoom', /nukeboom|nukehit|tnsnuk/],
+      ['siege', /siegemode|ttatra/], ['liftoff', /liftoff|tblift/], ['burrow', /burrow|zbur/],
+      ['warp', /warpin|pwarp/], ['photon', /photon|pphfir/], ['laser', /laser|twrfir/], ['missile', /missile|tgofir/],
+      ['click', /click|mousedown|button/], ['place', /place|build_place/]
+    ];
+    for (const [k, re] of nonVoiceRules) { if (re.test(n)) return k; }
+    // 4. Unit voice patterns (e.g., tsc*, tma*, pze*, zdr*)
     for (const [unit, re] of voiceUnitRules) {
       if (re.test(n)) {
         const sub = detectVoiceSubCategory(n);
@@ -9684,18 +10007,41 @@
     if (/(?:^|[_\-.0-9])(ready|complete)(?:[_\-.0-9]|$)/.test(n)) return 'ready';
     return null;
   }
+  function inferCommunityVoicePackFromPath(relPath) {
+    const low = String(relPath || '').toLowerCase().replace(/\\/g, '/');
+    const segs = low.split('/').slice(0, -1);
+    const known = {
+      sc_terran: 'voice_community_terran',
+      sc_kerrigan: 'voice_community_kerrigan',
+      sc_scv: 'voice_scv',
+      sc_firebat: 'voice_firebat',
+      sc_medic: 'voice_medic',
+      sc_tank: 'voice_tank',
+      sc_vessel: 'voice_vessel',
+      sc_battlecruiser: 'voice_battlecruiser'
+    };
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (known[segs[i]]) return { packName: segs[i], packSlotBase: known[segs[i]] };
+    }
+    return null;
+  }
   function parseCespOrAudioManifest(jsonObj, relDir = '') {
     const byPath = {}, byBase = {};
-    if (!jsonObj || typeof jsonObj !== 'object') return { byPath, byBase };
+    if (!jsonObj || typeof jsonObj !== 'object') return { byPath, byBase, packDir: null, packMeta: null };
     const normDir = String(relDir || '').toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
     const prefix = normDir ? (normDir + '/') : '';
     const license = jsonObj.license ? String(jsonObj.license) : null;
+    const authorRaw = jsonObj.author;
+    const author = typeof authorRaw === 'string' ? authorRaw : (authorRaw && (authorRaw.name || authorRaw.github) ? String(authorRaw.name || authorRaw.github) : null);
+    const sourceUrl = (jsonObj.sourceUrl || jsonObj.source_url || jsonObj.homepage || jsonObj.repository) ? String(jsonObj.sourceUrl || jsonObj.source_url || jsonObj.homepage || jsonObj.repository) : null;
+    const rightsHolder = (jsonObj.rightsHolder || jsonObj.rights_holder || jsonObj.copyright || author) ? String(jsonObj.rightsHolder || jsonObj.rights_holder || jsonObj.copyright || author) : null;
     const packName = String(jsonObj.name || jsonObj.id || (normDir ? normDir.split('/').pop() : '') || '').toLowerCase();
     const addEntry = (rawPath, slot, sourceType) => {
       if (!rawPath || !slot) return;
+      if (sourceType === 'user_local_cesp_manifest' && !String(slot).startsWith('voice_')) return;
       const clean = String(rawPath).toLowerCase().replace(/\\/g, '/').replace(/^\.\//, '');
       const base = clean.split('/').pop();
-      const rec = { slot, sourceType, manifestLicense: license, packName: packName || null };
+      const rec = { slot, sourceType, sourceUrl, rightsHolder, manifestLicense: license, manifestAuthor: author, packName: packName || null };
       const addMapped = (table, key, keepFirstPack = false) => {
         if (!key) return;
         const list = Array.isArray(table[key]) ? table[key] : (table[key] ? [table[key]] : []);
@@ -9734,7 +10080,10 @@
         });
       });
     }
-    return { byPath, byBase };
+    const packMeta = (jsonObj.categories && packSlotBase)
+      ? { packName: packName || null, packSlotBase, sourceUrl, rightsHolder, manifestLicense: license, manifestAuthor: author }
+      : null;
+    return { byPath, byBase, packDir: normDir || null, packMeta };
   }
   function openAssetsModal() {
     SFX.unlock(); SFX.click();
@@ -9911,7 +10260,7 @@
       const fakeFile = r.blob;
       try { if (!fakeFile.name) Object.defineProperty(fakeFile, 'name', { value: r.filename || 'cached', configurable: true }); } catch (_) {}
       if (r.kind === 'audio' && r.slot) {
-        if (await SFX.loadLocalAudioFile(r.slot, fakeFile, r.sourceType || 'user_local_idb_cache', { relPath: r.relPath || r.filename, manifestLicense: r.manifestLicense || null, packName: r.packName || null })) restored++;
+        if (await SFX.loadLocalAudioFile(r.slot, fakeFile, r.sourceType || 'user_local_idb_cache', { relPath: r.relPath || r.filename, sourceUrl: r.sourceUrl || null, rightsHolder: r.rightsHolder || null, manifestLicense: r.manifestLicense || null, manifestAuthor: r.manifestAuthor || null, packName: r.packName || null })) restored++;
       } else if (r.kind === 'portrait' && r.slot) {
         if (await loadLocalPortraitFile(r.slot, fakeFile, r.animState || 'default', true)) restored++;
       } else if (r.kind === 'sprite' && r.slot) {
@@ -10060,9 +10409,28 @@
     return true;
   }
   let LAST_IMPORT_SKIPPED = [];
-  async function importLocalAssetBatch(fileList) {
+  function readUserProvenanceInputs() {
+    const gv = (id) => { const el = document.getElementById(id); return (el && el.value) ? String(el.value).trim() : ''; };
+    return {
+      sourceUrl: gv('input-meta-source-url') || null,
+      rightsHolder: gv('input-meta-rights-holder') || null,
+      manifestLicense: gv('input-meta-license') || null,
+      manifestAuthor: gv('input-meta-author') || null
+    };
+  }
+  async function importLocalAssetBatch(fileList, importMeta = null) {
     const files = Array.from(fileList || []);
-    const audioByPath = {}, audioByBase = {}, spriteManifest = {};
+    const audioByPath = {}, audioByBase = {}, cespPackDirs = {}, spriteManifest = {};
+    const mergeAudioMap = (dst, src) => {
+      Object.entries(src || {}).forEach(([k, v]) => {
+        const incoming = Array.isArray(v) ? v : (v ? [v] : []);
+        const cur = Array.isArray(dst[k]) ? dst[k] : (dst[k] ? [dst[k]] : []);
+        incoming.forEach(item => {
+          if (!cur.some(x => x.slot === item.slot && x.packName === item.packName)) cur.push(item);
+        });
+        dst[k] = cur;
+      });
+    };
     for (const f of files) {
       const rel = String(f.webkitRelativePath || f._relPath || f.name || '').replace(/\\/g, '/');
       if (/\.json$/i.test(f.name || '') && f.text) {
@@ -10070,12 +10438,13 @@
           const j = JSON.parse(await f.text());
           const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
           const parsed = parseCespOrAudioManifest(j, dir);
-          Object.assign(audioByPath, parsed.byPath);
-          Object.assign(audioByBase, parsed.byBase);
+          mergeAudioMap(audioByPath, parsed.byPath);
+          mergeAudioMap(audioByBase, parsed.byBase);
+          if (parsed.packDir && parsed.packMeta) cespPackDirs[parsed.packDir] = parsed.packMeta;
           if (j && j.audio && j.audio.slots) {
-            const p2 = parseCespOrAudioManifest({ slots: j.audio.slots, license: j.license }, dir);
-            Object.assign(audioByPath, p2.byPath);
-            Object.assign(audioByBase, p2.byBase);
+            const p2 = parseCespOrAudioManifest({ slots: j.audio.slots, license: j.license, author: j.author, sourceUrl: j.sourceUrl || j.source_url || j.homepage || j.repository, rightsHolder: j.rightsHolder || j.rights_holder || j.copyright }, dir);
+            mergeAudioMap(audioByPath, p2.byPath);
+            mergeAudioMap(audioByBase, p2.byBase);
           }
           const entries = (j && Array.isArray(j.sprites)) ? j.sprites : (Array.isArray(j) ? j : []);
           entries.forEach(it => { if (it && it.file && it.unit) spriteManifest[String(it.file).toLowerCase().split(/[\\/]/).pop()] = it; });
@@ -10108,24 +10477,53 @@
       } else if (/\.(wav|mp3|ogg|m4a|flac|webm)$/i.test(base) || (f.type && f.type.startsWith('audio/'))) {
         const fromMf = audioByPath[relLow] || (!rel.includes('/') ? audioByBase[base] : null) || null;
         const manifestMatches = Array.isArray(fromMf) ? fromMf : (fromMf ? [fromMf] : []);
-        let slot = null;
+        let fallbackAssignment = null;
         if (manifestMatches.length === 0) {
-          const folderUnit = inferVoiceUnitFromPath(rel);
-          if (folderUnit) {
+          let matchedPackMeta = null;
+          for (const [pDir, pMeta] of Object.entries(cespPackDirs)) {
+            if (relLow === pDir || relLow.startsWith(pDir + '/')) { matchedPackMeta = pMeta; break; }
+          }
+          const inferredPack = inferCommunityVoicePackFromPath(rel);
+          if (matchedPackMeta || inferredPack) {
+            const meta = matchedPackMeta || inferredPack;
             const sub = detectVoiceSubCategory(base);
-            slot = sub ? `voice_${folderUnit}_${sub}` : `voice_${folderUnit}`;
+            const cSlot = sub ? `${meta.packSlotBase}_${sub}` : meta.packSlotBase;
+            fallbackAssignment = {
+              slot: cSlot,
+              sourceType: 'user_local_cesp_folder',
+              sourceUrl: meta.sourceUrl || null,
+              rightsHolder: meta.rightsHolder || null,
+              manifestLicense: meta.manifestLicense || null,
+              manifestAuthor: meta.manifestAuthor || null,
+              packName: meta.packName || null
+            };
           } else {
-            slot = matchOriginalAudioSlot(fn);
+            const folderUnit = inferVoiceUnitFromPath(rel);
+            if (folderUnit) {
+              const sub = detectVoiceSubCategory(base);
+              fallbackAssignment = { slot: sub ? `voice_${folderUnit}_${sub}` : `voice_${folderUnit}`, sourceType: 'user_local_file', manifestLicense: null, manifestAuthor: null, packName: null };
+            } else {
+              const slot = matchOriginalAudioSlot(fn);
+              if (slot) fallbackAssignment = { slot, sourceType: 'user_local_file', manifestLicense: null, manifestAuthor: null, packName: null };
+            }
           }
         }
         const assignments = manifestMatches.length > 0
           ? manifestMatches
-          : (slot ? [{ slot, sourceType: 'user_local_file', manifestLicense: null, packName: null }] : []);
+          : (fallbackAssignment ? [fallbackAssignment] : []);
         let imported = false;
         for (const mapping of assignments) {
           const targetSlot = mapping.slot;
           const srcType = mapping.sourceType || 'user_local_file';
-          const extra = { relPath: rel, manifestLicense: mapping.manifestLicense || null, packName: mapping.packName || null };
+          const _uMeta = Object.assign({}, readUserProvenanceInputs(), importMeta || {});
+          const extra = {
+            relPath: rel,
+            sourceUrl: mapping.sourceUrl || _uMeta.sourceUrl || null,
+            rightsHolder: mapping.rightsHolder || _uMeta.rightsHolder || null,
+            manifestLicense: mapping.manifestLicense || _uMeta.manifestLicense || null,
+            manifestAuthor: mapping.manifestAuthor || _uMeta.manifestAuthor || null,
+            packName: mapping.packName || null
+          };
           if (!targetSlot || !await SFX.loadLocalAudioFile(targetSlot, f, srcType, extra)) {
             skipped++;
             LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: targetSlot ? 'audio_decode_failed' : 'unmatched_audio_slot' });
@@ -10133,7 +10531,8 @@
           }
           imported = true;
           audioOk++;
-          if (LOCAL_ASSET_DB.enabled) await LOCAL_ASSET_DB.put({ id: `audio::${targetSlot}::${rel}`, kind: 'audio', slot: targetSlot, filename: fn || 'local_audio', relPath: rel, sourceType: srcType, manifestLicense: extra.manifestLicense || null, packName: extra.packName || null, blob: f });
+          const _savedProv = SFX.customProvenanceList[`${targetSlot}::${rel || fn}`] || SFX.customProvenance[targetSlot] || {};
+          if (LOCAL_ASSET_DB.enabled) await LOCAL_ASSET_DB.put({ id: `audio::${targetSlot}::${rel}`, kind: 'audio', slot: targetSlot, filename: fn || 'local_audio', relPath: rel, sourceType: srcType, sourceUrl: _savedProv.sourceUrl || '未核验', rightsHolder: _savedProv.rightsHolder || '未核验', manifestLicense: _savedProv.manifestLicense || '未核验', manifestAuthor: _savedProv.manifestAuthor || '未核验', packName: extra.packName || null, blob: f });
         }
         if (!imported && assignments.length === 0) {
           skipped++;
@@ -10288,24 +10687,64 @@
     Object.keys(LOCAL_PORTRAIT_URLS).forEach(k => delete LOCAL_PORTRAIT_URLS[k]);
     Object.keys(LOCAL_PORTRAITS).forEach(k => delete LOCAL_PORTRAITS[k]);
   }
+  function getUnitAnimationInventory() {
+    return LOCAL_SPRITE_SLOTS.map(s => {
+      const bundle = ART_SHEET[s.key] || {};
+      const states = {};
+      for (const st of SPRITE_ANIM_STATES) {
+        const sh = bundle[st];
+        states[st] = sh && sh.img
+          ? { status: 'loaded_local_sheet', frames: sh.frames || 1, directions: sh.rows || 1, fps: sh.fps || 12, hasMask: !!sh.maskImg }
+          : { status: 'unloaded_procedural_approx' };
+      }
+      return { key: s.key, race: s.race, label: s.label, states, anchorVerified: false };
+    });
+  }
   function getLocalAssetAuditReport() {
     const audioRecs = Object.values((SFX.customProvenanceList && Object.keys(SFX.customProvenanceList).length) ? SFX.customProvenanceList : (SFX.customProvenance || {}));
     const spriteRecs = Object.values(LOCAL_SPRITE_PROVENANCE || {});
     const records = [...audioRecs, ...spriteRecs];
     const totalBytes = records.reduce((acc, r) => acc + (Number(r.sizeBytes) || 0), 0);
+    const slotKeysByCat = {
+      bgm: LOCAL_AUDIO_SLOTS.filter(s => classifyAudioSlotCategory(s.key) === 'bgm').map(s => s.key),
+      weaponSfx: LOCAL_AUDIO_SLOTS.filter(s => classifyAudioSlotCategory(s.key) === 'weapon_sfx').map(s => s.key),
+      uiSfx: LOCAL_AUDIO_SLOTS.filter(s => classifyAudioSlotCategory(s.key) === 'ui_sfx').map(s => s.key),
+      unitVoice: LOCAL_AUDIO_SLOTS.filter(s => classifyAudioSlotCategory(s.key) === 'unit_voice').map(s => s.key)
+    };
+    const summarizeCat = (keys) => {
+      const loadedKeys = keys.filter(k => !!getVoiceSlotSummary(k));
+      return { total: keys.length, loaded: loadedKeys.length, missingSlots: keys.filter(k => !loadedKeys.includes(k)) };
+    };
+    const audioByCategory = {
+      bgm: summarizeCat(slotKeysByCat.bgm),
+      weaponSfx: summarizeCat(slotKeysByCat.weaponSfx),
+      uiSfx: summarizeCat(slotKeysByCat.uiSfx),
+      unitVoice: summarizeCat(slotKeysByCat.unitVoice),
+      communityVoice: { files: audioRecs.filter(r => r && classifyAudioSlotCategory(r.slot) === 'community_voice').length }
+    };
+    const hasTestFixtures = audioRecs.some(r => r && r.isTestFixture);
+    const verifiedOriginalCount = audioRecs.filter(r => r && r.provenanceStatus === 'verified_original').length;
+    const candidateLocalOriginalCount = audioRecs.filter(r => r && !r.isTestFixture && r.sourceType !== 'user_local_cesp_manifest' && r.sourceType !== 'user_local_cesp_folder' && r.provenanceStatus !== 'verified_original').length;
     return {
-      version: 'local-330',
+      version: 'local-343',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
+      originalBlizzardAudioComplete: false,
+      allowSynthFallback: !!SFX.allowSynthFallback,
+      hasTestFixtures,
+      verifiedOriginalAudioRecords: verifiedOriginalCount,
+      candidateLocalOriginalAudioRecords: candidateLocalOriginalCount,
       indexedDbEnabled: LOCAL_ASSET_DB.enabled,
       indexedDbCachedCount: LOCAL_ASSET_DB.cachedCount,
       audioSlotsTotal: LOCAL_AUDIO_SLOTS.length,
       audioSlotsLoaded: LOCAL_AUDIO_SLOTS.filter(s => !!getVoiceSlotSummary(s.key)).length,
       audioFilesImported: audioRecs.length,
+      audioByCategory,
       spriteUnitsTotal: LOCAL_SPRITE_SLOTS.length,
       spriteAnimStatesTotal: LOCAL_SPRITE_SLOTS.length * SPRITE_ANIM_STATES.length,
       spriteAnimStatesLoaded: spriteRecs.length,
       totalBytes,
+      animationInventory: (typeof getUnitAnimationInventory === 'function') ? getUnitAnimationInventory() : [],
       records
     };
   }
@@ -10323,14 +10762,17 @@
     const commTxt = commExtra > 0 ? ` · 含社区扩展语音池 ${commExtra} 段（不占用 BGM/战斗SFX）` : '';
     sumEl.innerHTML = `📦 已载入 <b>${rep.records.length}</b> 个本机文件（音频 ${rep.audioFilesImported} 段覆盖 ${rep.audioSlotsLoaded}/${rep.audioSlotsTotal} 核心槽${commTxt} · 精灵态 ${rep.spriteAnimStatesLoaded}/${rep.spriteAnimStatesTotal} · IndexedDB ${rep.indexedDbCachedCount} 条 · 合计 ${(rep.totalBytes / 1024).toFixed(1)} KB）· 原作逐项音画对照：<b>未验证</b>`;
     const skipHtml = (LAST_IMPORT_SKIPPED.length > 0)
-      ? `<div style="padding:4px 6px;background:#221610;border:1px solid #8a5838;font-size:9.5px;line-height:1.4;color:#ffd2a8;"><b>最近一次跳过 ${LAST_IMPORT_SKIPPED.length} 个文件</b>：${LAST_IMPORT_SKIPPED.slice(0, 12).map(x => `${x.relPath} (${x.reason})`).join('；')}${LAST_IMPORT_SKIPPED.length > 12 ? '…' : ''}</div>`
+      ? `<div style="padding:4px 6px;background:#221610;border:1px solid #8a5838;font-size:9.5px;line-height:1.4;color:#ffd2a8;"><b>最近一次跳过 ${LAST_IMPORT_SKIPPED.length} 个文件</b>：${LAST_IMPORT_SKIPPED.slice(0, 12).map(x => `${escapeHtml(x.relPath)} (${escapeHtml(x.reason)})`).join('；')}${LAST_IMPORT_SKIPPED.length > 12 ? '…' : ''}</div>`
       : '';
     listEl.innerHTML = skipHtml + rep.records.map(r => {
-      const stateTag = r.animState ? `[${r.animState}]` : '';
-      const licTag = r.manifestLicense ? ` · manifest:${r.manifestLicense}` : '';
+      const stateTag = r.animState ? `[${escapeHtml(r.animState)}]` : '';
+      const licTag = r.manifestLicense ? ` · 许可:${escapeHtml(r.manifestLicense)}` : '';
+      const srcTag = r.sourceUrl ? ` · 来源:${escapeHtml(r.sourceUrl)}` : '';
+      const rgtTag = r.rightsHolder ? ` · 权利方:${escapeHtml(r.rightsHolder)}` : '';
+      const stTag = r.provenanceStatus ? ` · 状态:${escapeHtml(r.provenanceStatus)}` : '';
       return `<div style="padding:4px 6px;background:#08121a;border:1px solid #2b5068;font-size:9.5px;line-height:1.4;color:#cbe8ff;">` +
-        `<b>${r.slot}${stateTag}</b> (${r.kind}) · ${r.relPath || r.filename} · ${r.sizeBytes} B<br>` +
-        `<span style="color:#78d8ff;">${r.digest}</span> · ${r.sourceType}${licTag}` +
+        `<b>${escapeHtml(r.slot)}${stateTag}</b> (${escapeHtml(r.kind)}) · ${escapeHtml(r.relPath || r.filename)} · ${Number(r.sizeBytes) || 0} B<br>` +
+        `<span style="color:#78d8ff;">${escapeHtml(r.digest)}</span> · ${escapeHtml(r.sourceType)}${stTag}${licTag}${rgtTag}${srcTag}` +
         `</div>`;
     }).join('');
   }
@@ -10351,7 +10793,7 @@
         const hit = m[st];
         return `<span style="padding:1px 4px;border:1px solid ${hit ? '#3a9850' : '#3a4a58'};color:${hit ? '#78ff98' : '#8aa0b0'};font-size:9px;">${st}${hit ? '✓' : '·'}</span>`;
       }).join(' ');
-      const defTag = m.default ? `<span style="color:#68ff88;font-size:9.5px;">单图:${m.default}</span>` : '';
+      const defTag = m.default ? `<span style="color:#68ff88;font-size:9.5px;">单图:${escapeHtml(m.default)}</span>` : '';
       return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;background:#0a141c;border:1px solid ${keys.length > 0 ? '#3a8848' : '#2c465c'};font-size:10.5px;">` +
         `<div style="flex:1;min-width:0;"><b style="color:#e8f8ff;">${s.label}</b><div style="margin-top:2px;display:flex;gap:3px;flex-wrap:wrap;align-items:center;">${stateBadges} ${defTag}</div></div>` +
         (keys.length > 0 ? `<button type="button" class="mini-btn" data-prev-sprite="${s.key}">👁 预览</button>` : '') +
@@ -11201,4 +11643,93 @@
     });
   });
   window.__SC_DEBUG = { G, DEFS, spawnEntity, dealDamage, getUnitSize, getDamageType, isBuildingPowered, isDetectedBy, loadUnitIntoBunker, unloadBunker, updateSimulation, renderGame, initMatch };
+
+  function toggleEdgeDiagPanel(force) {
+    const pEl = document.getElementById('edge-diag-panel');
+    if (!pEl) return;
+    const show = (typeof force === 'boolean') ? force : (pEl.style.display !== 'block');
+    G.edgeDiagPinned = show;
+    pEl.style.display = show ? 'block' : 'none';
+  }
+  function runEdgeScrollSyntheticCheck() {
+    if (!G.running) return null;
+    const saved = { camX: G.camX, camY: G.camY, paused: G.paused, edgeScroll: G.edgeScroll, inVp: G.mouseInViewport, sx: G.mouseScreen.x, sy: G.mouseScreen.y, cx: G.mouseClient.x, cy: G.mouseClient.y, lp: G.lastPointerInfo ? { ...G.lastPointerInfo } : null };
+    const rect = canvas.getBoundingClientRect();
+    const mapH = getMapViewportHeight();
+    const maxX = Math.max(0, MAP_W - G.viewW);
+    const maxY = Math.max(0, MAP_H - mapH);
+    const startX = Math.round(maxX / 2);
+    const startY = Math.round(maxY / 2);
+    const toClient = (sx, sy) => ({
+      cx: rect.left + (sx / Math.max(1, G.viewW)) * Math.max(1, rect.width),
+      cy: rect.top + (sy / Math.max(1, G.viewH)) * Math.max(1, rect.height)
+    });
+    const toMini = (x, y) => `(${Math.round((x / MAP_W) * 138)},${Math.round((y / MAP_H) * 134)})`;
+    const runOne = (label, sx, sy, expectFn, setupFn) => {
+      G.camX = startX; G.camY = startY; G.paused = false; G.edgeScroll = true; G.drag.active = false; G.miniDragging = false;
+      const c0 = { x: Math.round(G.camX), y: Math.round(G.camY), m: toMini(G.camX, G.camY) };
+      const { cx, cy } = toClient(sx, sy);
+      if (setupFn) setupFn();
+      G.edgeScrollCandidate = ''; G.edgeScrollSince = 0; G.edgeScrollArmed = false;
+      updatePointerScreenCoords(cx, cy, 'synthetic_pointermove', false);
+      // Advance hold clock past bottom anti-pass-through dwell for deliberate-hold cases
+      updateSimulation(1 / 30, 1 / 30);
+      if (G.edgeScrollCandidate) G.edgeScrollSince = performance.now() - 260;
+      for (let i = 0; i < 8; i++) updateSimulation(1 / 30, 1 / 30);
+      const c1 = { x: Math.round(G.camX), y: Math.round(G.camY), m: toMini(G.camX, G.camY) };
+      const dx = c1.x - c0.x, dy = c1.y - c0.y;
+      return { label, sx: Math.round(sx), sy: Math.round(sy), start: c0, end: c1, dx, dy, pass: !!expectFn(dx, dy) };
+    };
+    // Temporarily hide diag panel while probing real DOM hit targets so it doesn't shadow top-left corner
+    const pEl = document.getElementById('edge-diag-panel');
+    const prevDisp = pEl ? pEl.style.display : 'none';
+    if (pEl) pEl.style.display = 'none';
+    const cmdBtn = document.querySelector('.cmd-btn');
+    const cmdRect = cmdBtn ? cmdBtn.getBoundingClientRect() : null;
+    const cmdSx = cmdRect && rect.width ? ((cmdRect.left + cmdRect.width / 2 - rect.left) * (G.viewW / rect.width)) : (G.viewW - 90);
+    const cmdSy = cmdRect && rect.height ? ((cmdRect.top + cmdRect.height / 2 - rect.top) * (G.viewH / rect.height)) : (G.viewH - 60);
+    const mapBotY = Math.max(24, mapH - 4);
+    const rows = [
+      runOne('地图左沿', 4, Math.min(mapH / 2, 250), (dx, dy) => dx < 0 && dy === 0),
+      runOne('地图右沿', G.viewW - 4, Math.min(mapH / 2, 250), (dx, dy) => dx > 0 && dy === 0),
+      runOne('地图上沿', G.viewW / 2, 4, (dx, dy) => dx === 0 && dy < 0),
+      runOne('地图下沿(驻留)', G.viewW / 2, mapBotY, (dx, dy) => dx === 0 && dy > 0),
+      runOne('地图左上角', 4, 4, (dx, dy) => dx < 0 && dy < 0),
+      runOne('地图右上角', G.viewW - 4, 4, (dx, dy) => dx > 0 && dy < 0),
+      runOne('地图左下角', 4, mapBotY, (dx, dy) => dx < 0 && dy > 0),
+      runOne('地图右下角', G.viewW - 4, mapBotY, (dx, dy) => dx > 0 && dy > 0),
+      runOne('地图内区', G.viewW / 2, mapH / 2, (dx, dy) => dx === 0 && dy === 0),
+      runOne('底栏下沿(禁滚)', G.viewW / 2, G.viewH - 3, (dx, dy) => dx === 0 && dy === 0),
+      runOne('指令卡按钮', cmdSx, cmdSy, (dx, dy) => dx === 0 && dy === 0),
+      runOne('暂停态左沿', 4, mapH / 2, (dx, dy) => dx === 0 && dy === 0, () => { G.paused = true; })
+    ];
+    if (pEl) pEl.style.display = prevDisp;
+    G.camX = saved.camX; G.camY = saved.camY; G.paused = saved.paused; G.edgeScroll = saved.edgeScroll;
+    G.mouseInViewport = saved.inVp; G.mouseScreen.x = saved.sx; G.mouseScreen.y = saved.sy;
+    G.mouseClient.x = saved.cx; G.mouseClient.y = saved.cy;
+    G.lastPointerInfo = saved.lp;
+    const passed = rows.filter(r => r.pass).length;
+    const report = { isSynthetic: true, note: '页内合成PointerEvent自检（验证真实DOM/Rect/缩放/命中区，非硬件指针悬停）', passed, total: rows.length, rows };
+    G.lastEdgeSynthResults = report;
+    const resEl = document.getElementById('edge-diag-results');
+    if (resEl) {
+      resEl.innerHTML = `<div style="color:#ffd878;margin-bottom:4px;">⚠ 页内合成 PointerEvent 自检：<b>${passed}/${rows.length} PASS</b>（非硬件指针悬停）</div>` +
+        rows.map(r => `<div style="color:${r.pass ? '#78ff98' : '#ff7878'};">${r.pass ? '✓' : '✗'} ${r.label} (${r.sx},${r.sy}) CAM(${r.start.x},${r.start.y})→(${r.end.x},${r.end.y}) MINI${r.start.m}→${r.end.m}</div>`).join('');
+    }
+    return report;
+  }
+  document.getElementById('btn-edge-diag-toggle')?.addEventListener('click', () => { SFX.click(); toggleEdgeDiagPanel(); });
+  document.getElementById('btn-diag-close')?.addEventListener('click', () => { SFX.click(); toggleEdgeDiagPanel(false); });
+  document.getElementById('btn-diag-center')?.addEventListener('click', () => {
+    SFX.click();
+    const mapH = getMapViewportHeight();
+    G.followId = null;
+    G.camX = Math.round(Math.max(0, MAP_W - G.viewW) / 2);
+    G.camY = Math.round(Math.max(0, MAP_H - mapH) / 2);
+    addAlert(`🎯 镜头已居中 (${G.camX}, ${G.camY})，四向均有滚屏余量`, 'info');
+  });
+  document.getElementById('btn-diag-run-synth')?.addEventListener('click', () => {
+    SFX.click();
+    runEdgeScrollSyntheticCheck();
+  });
 })();

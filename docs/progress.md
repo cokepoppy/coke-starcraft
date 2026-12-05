@@ -42,3 +42,105 @@
 - Reduced edge zones from 36 px to 14 px. Scrolling starts after the pointer rests at an edge for 120 ms, then stays smooth while that edge remains active; interactive HUD controls suppress it. Speed uses real frame time, independent of game speed.
 - Camera vertical limits, minimap viewport height, hover targeting, and placement previews now use the visible map height. Direction keys, wheel, and middle-button drag remain available.
 - Verification: `node --check src/game.js` and `git diff --check` pass. Sixteen source-extracted assertions cover the real console boundary, control exclusion, four edges and corners, camera limit, initial dwell, smooth continued scroll, and reset on leaving the edge; the updated script is served by the local HTTP server. Chrome reloaded the local page and launched Free Practice with the HUD visible. Native pointer coordinates did not yield a reliable edge-pan end-to-end check, so that interaction remains unverified in Chrome.
+
+## 2026-12-05 — outer-viewport edge-scroll & console-button conflict fix (from 0703f67)
+
+- Based strictly on commit `0703f67235327d06e303b6226be03acf086816f3` (`CokeStarCraft-main-0703f67.zip`, `baseline/v329.html` preserved untouched).
+- Removed the false downward edge-scroll strip above `#console-shell` (`sy >= mapH - 14`) and the artificial 120 ms dwell delay that stalled edge scrolling when steering along an edge.
+- Moved downward edge-scrolling strictly to the outer bottom bezel of the game viewport (`sy >= viewH - 10`), while suppressing edge-scroll over `#cmd-panel`, `.cmd-btn`, `#minimap-frame`, `#info-panel`, `#portrait-col`, top HUD buttons, modals, pause, and focused inputs.
+- Kept smooth continuous horizontal, vertical, and `Math.SQRT1_2`-normalized diagonal scrolling (`760 px/s` real frame-time speed with 50 ms gentle ramp).
+- Verification: `node --check src/game.js` and 3x Node `vm` simulation tests pass (labeled strictly as simulation); real host Chrome visual verification remains pending in the user's host browser because this headless MicroVM has no display/DBus.
+
+## 2026-12-05 — local-331 responsive bottom bezel, DPR/minimap diagnostic & banner fix
+
+- Fixed start-menu banner inconsistency (`v254` / "完整复刻版" → `local-331（原版音画待本机导入）`).
+- Refined outermost 6 px bottom bezel guard so bottom-edge and bottom-corner scrolling stay responsive even under narrow `@media (max-width: 720px)` layouts while `.cmd-btn`, `#minimap-canvas`, and all clickable controls remain strictly protected from accidental scrolling.
+- Extended `#edge-diag` and `window.__SC_EDGE_DIAG__` with `rectW`, `rectH`, `dpr`, and `minimapBox` (`x, y, w, h`), plus `Ctrl+Shift+D` persistent diagnostic toggle for unambiguous Chrome screenshot verification.
+
+## 2026-12-05 — local-332 live host edge-scroll diagnostic panel & synthetic PointerEvent self-test
+
+- Added `#btn-edge-diag-toggle` (`🔍滚屏诊断`, also `Ctrl+Shift+D`) and `#edge-diag-panel` displaying live `CanvasRect`, `View`, `Scale`, `DPR`, `ConsoleTop(mapViewH)`, `Cam/Max`, `MinimapBox`, `BlockedBy`, and `LastPtr` (`type` + `isTrusted` + hit element).
+- Added `🎯 居中镜头` (centers camera so all 4 directions have scroll headroom, avoiding the initial `camX=0` left-edge clamp confusion) and `▶ 页内合成PointerEvent自检` (explicitly labeled as synthetic in-page `PointerEvent`, NEVER hardware hover, testing all 4 edges, 4 corners, map interior, above-console, `.cmd-btn`, and paused state against real Chrome DOM rects and `elementFromPoint`).
+- Excluded `#edge-diag-panel` from edge-scroll hit targets so hovering the diagnostic overlay never triggers scroll.
+
+## 2026-12-05 — local-333 pointerdown/viewport sync fix & trusted-hover tracker
+
+- Fixed real bug exposed by local-332 diagnostics: `pointerdown` wrote `G.mouseScreen` without calling `updatePointerScreenCoords`, leaving `G.mouseInViewport=false` (`BlockedBy: outside-viewport`) and stale `G.lastPointerInfo` from prior synthetic runs.
+- Restored `G.lastPointerInfo` after `runEdgeScrollSyntheticCheck()` so synthetic PointerEvent self-tests never pollute live pointer diagnostics; unified `client` and `scr` readout sources.
+- Added `#edge-diag-trusted` real-time hardware-hover verifier inside `#edge-diag-panel` that strictly counts only `isTrusted===true && buttons===0` `pointermove`/`mousemove` events across 8 directions (L/R/T/B/TL/TR/BL/BR) and bottom-console zero-drift, keeping synthetic 12/12 checks clearly separated from physical hover acceptance.
+
+## 2026-12-05 — local-334 animation state-machine & sprite precedence fixes
+
+- Fixed `ART_SHEET` lookup precedence for `darktemplar` and `dropship` so importing `zealot` or `battlecruiser` sheets never hijacks `darktemplar`/`dropship` local sheets, and disabled the `0.68` fallback scale when `dropship` has its own local sheet.
+- Suppressed procedural `bob`, `rkX`/`rkY` recoil kick, and `dirOffY` offsets when a real multi-frame local sprite sheet (`frames >= 2`) is active, preventing artificial jitter on extracted `.grp` walk/attack strips.
+- Tracked real per-tick displacement (`movedThisTick`) in `moveTowards` so stationary units in `gather`/`attackMove` stop playing `walk` frames when not moving.
+- Added `getUnitAnimationInventory()` across all 68 entity/VFX slots × 4 states (`unloaded_procedural_approx` vs `loaded_local_sheet`, `anchorVerified: false`) exported inside `getLocalAssetAuditReport()`.
+- Edge-scroll physical hover (`isTrusted=true & buttons=0`) remains explicitly UNVERIFIED in host Chrome until captured with physical hardware pointer.
+
+## 2026-12-05 — local-335 HUD, production queue, refund & multi-building training consistency
+
+- Added `BUILDING_TRAINS` guard and Stasis check in `queueUnitTraining()` so mixed multi-selection (e.g., Command Center + Barracks) can never enqueue a Marine into a Command Center.
+- Synced `updateTopHud()` immediately on unit training enqueue and queue cancellation (100% mineral/gas refund + supply + resource bar update on the same frame).
+- Extended `updateTopHud()` live refresh key to include minerals/gas/supply/larva/research so command-card buttons (`makeTrainCmd` / build commands) update immediately during the game loop when workers drop off resources or larva spawns; reflected 5/5 queue-full and Stasis state in `makeTrainCmd`, and fixed garbled `aria-label` text in `#queue-slots`.
+- Real host Chrome verification (Codex, strictly for `local-335` only — does NOT certify `local-336` or `local-337`): `local-335` Canvas Free Practice launched; SCV training deducted minerals `900 → 850` and displayed the active training queue; clicking cancel refunded minerals `850 → 900` and supply `8/18 → 7/18`.
+- Physical edge-scroll hover (`isTrusted=true & buttons=0`) remains explicitly UNVERIFIED in host Chrome; original Blizzard media assets remain incomplete.
+
+## 2026-12-05 — local-336 building construction cancel (75% floor) & Tab subgroup consistency
+
+- Verified StarCraft: Brood War building cancellation rule via Liquipedia / BWAPI (`Math.floor(cost * 0.75)` mineral/gas refund; Zerg recovers Drone; Terran frees SCV).
+- Updated building cancel to use `Math.floor(cost * 0.75)`, release constructing SCVs with cleared waypoints/targets, purge cancelled building IDs from `G.controlGroups[1..9]`, reset `G.cmdMode`/`G.buildSubMenu`/`G.pendingBuild`, update top HUD & portrait immediately, and fix `退还还` typo.
+- Updated `Tab` subgroup switching to sync `G.activeSubType`, reset stale `G.buildSubMenu`/`G.cmdMode`/`G.pendingBuild`, and re-render portrait & command card so hotkeys (e.g. `KeyM`) target the active subgroup consistently.
+- Physical edge-scroll hover (`isTrusted=true & buttons=0`) remains explicitly UNVERIFIED in host Chrome; original Blizzard media assets remain incomplete.
+
+## 2026-12-05 — local-337 Terran building burn-down (<33% HP, 1.875 HP/s), repair exclusivity & multi-grid Shift/Ctrl filtering
+
+- Verified StarCraft: Brood War rules via Liquipedia (`Terran_Building_Statistics`: damaged Terran buildings below 33% HP burn at `20/256 HP/frame = 1.875 HP/s`; `Micromanagement`: buildings under construction cannot be repaired until construction completes).
+- Replaced the prior `0.34` threshold and `6.5 HP/s` burn rate with `TERRAN_BURN_THRESHOLD = 0.33` and `TERRAN_BURN_DPS = 1.875` inside `updateTerranBuildingBurn(b, dt)`, also applying burn-down to lifted Terran buildings and tracking `b.burning` while excluding Protoss/Zerg, `underConstruction`, and Stasis buildings.
+- Closed the SCV `updateUnit` repair execution loophole by rejecting `tgt.underConstruction`, `tgt.def.protoss`, and `tgt.def.zerg` targets (clearing `state='idle'` and `targetId=null` with zero mineral spend), and clearing `tgt.burning` as soon as repair lifts HP to `>= 33%`.
+- Fixed `#multi-grid` portrait cell `Shift+click`, `Ctrl+click`, `Shift+Ctrl+click`, and single-click handlers to prune dead IDs, sync `G.activeSubType` to the new lead entity, clear stale `G.buildSubMenu`/`G.cmdMode`/`G.pendingBuild`, and re-render both command card and portrait.
+- Real host Chrome verification for `local-336` and `local-337` (including physical edge-scroll hover `isTrusted=true & buttons=0`) remains explicitly UNVERIFIED; original Blizzard BGM/SFX/voices/`.grp`/`.smk` assets remain unloaded/incomplete.
+
+## 2026-12-05 — local-338 CESP community voice pack provenance, unit voice pools & anti-misclassification
+
+- Audited `StarCraftCommunityVoices-for-Gemini-20261205.zip` (SHA-256 `03658dfb9d77af9e18e68eb0633f75ae86ee437558b0a1cb389d8dfe16815828`): 8 PeonPing/og-packs CESP packs (`sc_battlecruiser`, `sc_firebat`, `sc_kerrigan`, `sc_medic`, `sc_scv`, `sc_tank`, `sc_terran`, `sc_vessel`), 116 MP3 files (112 unique manifest-referenced + 4 unreferenced files in `sc_terran/sounds/`: `DoneAndDone.mp3`, `IReadYou.mp3`, `OrdersCapn.mp3`, `OrdersReceived.mp3`), each declaring `CC-BY-NC-4.0` with per-pack author attribution; recorded full provenance in `assets/ASSET_PROVENANCE.md` for non-commercial testing only (not Blizzard original audio; zero BGM/combat SFX).
+- Fixed `importLocalAssetBatch` & `parseCespOrAudioManifest`: merged multi-pack manifest maps without overwriting duplicate basenames, tracked CESP pack directories (`cespPackDirs`) + path inference (`inferCommunityVoicePackFromPath`), routed all 116 MP3s (including `Absolutely.mp3` and `IReadYou.mp3` both with and without manifests) strictly to `voice_*` unit/community pools, and added a hard guard in `SFX.loadLocalAudioFile` rejecting any CESP source from entering `bgm_*` or combat/UI SFX (`ready`, etc.) slots.
+- Preserved per-pack `manifestLicense` (`CC-BY-NC-4.0`) and `manifestAuthor` across live provenance and IndexedDB persistence without clearing or resetting existing IndexedDB voice caches.
+- Wired `SFX.playUnitVoice` to fall back to `voice_community_kerrigan*` (Ghost) and `voice_community_terran*` (Terran units lacking a unit-specific pack) and fixed `SFX.playCustom` zero-volume (`sfxVol=0` / `masterVol=0`) muting.
+- Real host Chrome verification for `local-336`, `local-337`, and `local-338` (including physical edge-scroll hover `isTrusted=true & buttons=0`) remains explicitly UNVERIFIED; original Blizzard BGM, weapon/UI SFX, 41 original unit voices, `.grp` sprites, and `.smk` portraits remain missing/incomplete.
+
+## 2026-12-05 — local-339 strict map-viewport edge scrolling & zero console-conflict fix
+
+- Root-caused the remaining bottom-console camera drift: `local-338` allowed `sy >= viewH - 10` (inside `#console-shell`) and dropped `#cmd-panel`/`#info-panel`/`#minimap-frame`/`#portrait-col` on the bottom 6 px lip (`onOuterBottomLip`), and did not include `#console-shell`, `#cg-tabs`, or `#top-bar` in the HUD block selector.
+- Confined `getEdgeScrollCandidate(mapH)` strictly to the effective playable map viewport (`0 <= sy < mapH`) with full HUD/console/modal exclusion (`EDGE_HUD_BLOCK_SELECTOR`) and ZERO `onOuterBottomLip` bypass, so moving or clicking anywhere in `#console-shell`, `#cmd-panel`, `#info-panel`, `#minimap-frame`, `#top-bar`, `#top-left-bar`, `#cg-tabs`, or modals never scrolls the camera.
+- Added a `140 ms` anti-pass-through dwell (`EDGE_SCROLL_BOTTOM_DWELL_MS`) on the bottom map-edge strip (`mapH - 12 <= sy < mapH`) so sweeping the pointer downward from the map into build/train buttons causes zero camera drift, while deliberate hold scrolls smoothly downward and diagonally (`Math.SQRT1_2`) with immediate `[0, maxCam]` clamping.
+- Hardened pointer-leave (`mouseleave`, `pointerleave`, `pointercancel`, `blur`, `visibilitychange`), `fullscreenchange` camera clamping, and immediate `G.miniDragging` sync on `minimap-canvas` `pointerdown`/`pointerup`/`pointercancel`/`blur`.
+- Real host Chrome verification for `local-336`–`local-339` (including physical hardware hover `isTrusted=true & buttons=0`) remains explicitly UNVERIFIED; original Blizzard BGM, weapon/UI SFX, 41 unit voices, `.grp` sprites, and `.smk` portraits remain missing/incomplete.
+
+## 2026-12-05 — local-340 unit idle/walk/attack animation state-machine & facing sync
+
+- Extracted `getEntityAttackClipDuration(e)` and `resolveUnitAnimationState(e)` so unit `idle` / `walk` / `attack` state transitions, 17-row GRP direction row/mirror mapping, and FPS frame selection share one deterministic pipeline between simulation and rendering.
+- Fixed `fireWeapon(attacker, target)` to snap non-building attacker `angle`, `turretAngle`, and `renderAngle` to `muzzleAng` before triggering `startEntityAttackAnimation()`, preventing units from firing in one direction while rendering their sprite facing another.
+- Fixed `attackAnimTime` lifecycle: tracks `attackAnimActive`, plays the full configured attack clip duration (`frames / fps`) cleanly past recoil decay, resets `attackAnimActive = false` and `attackAnimTime = 0` upon completion (eliminating the leak up to 120 s), and immediately cancels stale attack poses when a unit moves (`moveToward` / stutter-step kiting) so walking never slides in a firing pose.
+- Real host Chrome verification for `local-336`–`local-340` (including `local-339` map-edge/console verification and physical hover `isTrusted=true & buttons=0`) remains explicitly UNVERIFIED; original Blizzard BGM, weapon/UI SFX, 41 unit voices, `.grp` sprites, and `.smk` portraits remain missing/incomplete (community CESP voice packs are non-commercial test voices only).
+
+## 2026-12-05 — local-341 original audio licensing audit & non-overlapping BGM/SFX/UI import/preview/audit pipeline
+
+- Audited official Blizzard Entertainment copyright notices and Legal FAQ: original *StarCraft: Brood War* (1998) BGM, weapon/combat SFX, UI SFX, 41 unit voices, `.grp` sprites, and `.smk` portraits remain proprietary Blizzard copyrighted assets with no open redistribution license. Zero unauthorized binaries were downloaded or bundled; all original Blizzard audio categories remain explicitly marked missing/incomplete in `assets/ASSET_PROVENANCE.md` and the in-app audit report.
+- Added `classifyAudioSlotCategory(slotKey)` (`bgm` / `weapon_sfx` / `ui_sfx` / `unit_voice` / `community_voice`) and hardened `matchOriginalAudioSlot()` so explicit `voice_*` filenames (`voice_templar_storm.wav`, `voice_marine_rifle.wav`, `voice_tank_siege.wav`) and `bgm_*` / race soundtrack filenames (`bgm_terran_storm.mp3`, `terran_1.mp3`, `protoss 2.mp3`) never cross-slot into combat or UI SFX.
+- Added `SFX.previewBgmSlot()` to stop overlapping previews and honor mute/zero-volume (`SFX.enabled=false`, `masterVol<=0`, `bgmVol<=0`), and wired `LOCAL_AUDIO_SLOTS` BGM preview callbacks to it.
+- Extended provenance records in `SFX.loadLocalAudioFile()` with `category`, `sourceUrl`, `rightsHolder`, and `isTestFixture`, and updated `getLocalAssetAuditReport()` to version `local-341` with `audioByCategory` missing-slot breakdowns and `originalBlizzardAudioComplete: false`.
+- Preserved `local-338`–`local-340` fixes and all recovery baselines (`repo_backup_local340` added); real host Chrome verification for `local-336`–`local-341` (and physical hover) remains explicitly UNVERIFIED.
+
+## 2026-12-05 — local-342 zero synthetic audio fallback & end-to-end provenance persistence
+
+- Disabled synthetic oscillator/noise audio fallback by default (`SFX.allowSynthFallback = false`) across `SFX.tone()`, `SFX.noise()`, `SFX.stepBgm()`, `SFX.previewBgmSlot()`, and new `SFX.previewSfxSlot()`: empty original BGM, weapon SFX, and UI SFX slots now stay strictly silent and explicitly display `原版音频未导入`, preventing synthesized audio from impersonating original Blizzard audio while keeping community CESP voices operational and separately labeled.
+- Added optional provenance inputs (`#input-meta-source-url`, `#input-meta-rights-holder`, `#input-meta-license`, `#input-meta-author`) in `#modal-assets` plus manifest extraction (`sourceUrl`/`rightsHolder`/`license`/`author`) in `parseCespOrAudioManifest()`.
+- Normalized missing provenance fields explicitly to `未核验` with honest `provenanceStatus` (`unverified_local` / `user_declared_unverified` / `community_cc_by_nc_non_blizzard` / `test_fixture_non_original`), persisted all fields in `LOCAL_ASSET_DB.put()`, restored them verbatim in `restoreLocalAssetsFromDb()` without clearing IndexedDB, and exported them in `getLocalAssetAuditReport()` (`version: 'local-342'`).
+- Preserved all recovery baselines (`repo_backup_local341` added); real host Chrome verification for `local-336`–`local-342` (and physical hover) remains explicitly UNVERIFIED; original Blizzard BGM, weapon/UI SFX, 41 unit voices, `.grp` sprites, and `.smk` portraits remain missing/incomplete.
+
+## 2026-12-05 — local-343 audit counter integrity, XSS HTML escaping & death sprite-sheet pipeline
+
+- Fixed Codex Review Issue A in `getLocalAssetAuditReport()`: `verifiedOriginalAudioRecords` now counts strictly `provenanceStatus === 'verified_original'` (remaining `0` while no provably authorized Blizzard original files exist), and unverified local imports are separated into `candidateLocalOriginalAudioRecords`.
+- Fixed Codex Review Issue B: added `escapeHtml()` and escaped all dynamic user/manifest/filename/provenance fields (`filename`, `relPath`, `sourceUrl`, `rightsHolder`, `manifestLicense`, `manifestAuthor`, `provenanceStatus`, `digest`, skip reasons) across `renderAssetAuditPanel()`, `renderAssetsModal()`, and `renderSpriteAssetList()`, blocking `<img onerror=...>` injection.
+- Upgraded death animation sprite-sheet pipeline (`getEntityDeathClipDuration()`, `resolveDeathAnimationFrame()`): death animations now honor the loaded `death` sheet's true `frames / fps` duration (instead of hardcoding `0.56 s`), resolve 17-row GRP direction rows & horizontal mirroring from `da.angle`, apply `scale`/`offsetX`/`offsetY` anchors accurately, and composite optional team-color masks.
+- Preserved all recovery baselines (`repo_backup_local342` added) and existing IndexedDB voice caches; real host Chrome verification for `local-336`–`local-343` (and physical hover) remains explicitly UNVERIFIED; original Blizzard BGM, weapon/UI SFX, 41 unit voices, `.grp` sprites, and `.smk` portraits remain missing/incomplete.
