@@ -10850,7 +10850,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-350',
+      version: 'local-351',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11249,7 +11249,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-350',
+      version: 'local-351',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11283,7 +11283,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local350.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local351.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');

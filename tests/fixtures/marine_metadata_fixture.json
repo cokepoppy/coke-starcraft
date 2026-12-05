@@ -1,0 +1,120 @@
+{
+  "isMetadataOnlyTestFixture": true,
+  "containsAudioBytes": false,
+  "note": "Metadata-only synthetic test fixture mirroring local-345 Marine/Stim manifest structure & filenames/hashes for portable offline unit testing. Contains ZERO MP3 audio bytes and grants NO Blizzard redistribution license.",
+  "sourceArchiveSha256": "1bb916cc660752572faf61d1fa54d32126a23eef60cbdc06a8db981bba54af4d",
+  "manifest": {
+    "relPath": "assets/original-audio/marine/manifest.json",
+    "text": "{\n  \"name\": \"starcraft1_marine_en_original_mirror\",\n  \"game\": \"StarCraft (1998)\",\n  \"unit\": \"Terran Marine\",\n  \"language\": \"English\",\n  \"sourcePage\": \"https://open2world.tistory.com/46\",\n  \"sourceDescription\": \"Community archive page labels these as StarCraft English Marine files; filenames preserve SC1 audio IDs TMaPss/TMaRdy/TMaWht/TMaYes/tmaSti.\",\n  \"rightsNote\": \"Original StarCraft audio is Blizzard property. This is a community-hosted MP3 mirror; no license grant is asserted. Stored locally for the user-directed personal test only; directory is gitignored and must not be distributed.\",\n  \"files\": [\n    {\n      \"filename\": \"TMaPss00.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs9/11_13_29_1_blog205614_attach_0_50.mp3?original\",\n      \"sha256\": \"829b4446ece8d873497dcdf1089799788b28e695bac60f4744389599883f5c3b\",\n      \"sizeBytes\": 23560\n    },\n    {\n      \"filename\": \"TMaPss01.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs7/11_13_29_1_blog205614_attach_0_51.mp3?original\",\n      \"sha256\": \"421bff6640f009d470d46e06451b49a9048c9ec606efcc7228b6acd7e5510661\",\n      \"sizeBytes\": 29606\n    },\n    {\n      \"filename\": \"TMaPss02.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_57.mp3?original\",\n      \"sha256\": \"77978632bfff24541c60434ae92c83c62c0ffeae3424fb6e6f335c2209ebd1dd\",\n      \"sizeBytes\": 39614\n    },\n    {\n      \"filename\": \"TMaPss03.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs7/11_13_29_1_blog205614_attach_0_52.mp3?original\",\n      \"sha256\": \"7979d394cc8daa0de1523e1627ae9de3b1adc544b01b32493c724b2eee5af232\",\n      \"sizeBytes\": 42950\n    },\n    {\n      \"filename\": \"TMaPss04.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_58.mp3?original\",\n      \"sha256\": \"3c25c3a6b987f4b58fb40006bdfbd1c5c3f7383034b2185945e99b42910f9756\",\n      \"sizeBytes\": 41908\n    },\n    {\n      \"filename\": \"TMaPss05.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_59.mp3?original\",\n      \"sha256\": \"3868567423fa8919fd3e0f7d60d9592b647bee55967f7b4f12afc2ab3f956378\",\n      \"sizeBytes\": 28772\n    },\n    {\n      \"filename\": \"TMaPss06.mp3\",\n      \"slot\": \"voice_marine_pissed\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs7/11_13_29_1_blog205614_attach_0_53.mp3?original\",\n      \"sha256\": \"de41ad123d5aef69217cb5a4c23d3bd752f72c6d2706160a47ecda7ce1cff0b1\",\n      \"sizeBytes\": 69638\n    },\n    {\n      \"filename\": \"TMaRdy00.mp3\",\n      \"slot\": \"voice_marine_ready\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_60.mp3?original\",\n      \"sha256\": \"3868567423fa8919fd3e0f7d60d9592b647bee55967f7b4f12afc2ab3f956378\",\n      \"sizeBytes\": 28772\n    },\n    {\n      \"filename\": \"tmaSti00.mp3\",\n      \"slot\": \"stim\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_61.mp3?original\",\n      \"sha256\": \"d721743b1fbc34ab982e36b5f64d9ecc4c1cf85b16fa42f7962acd2fd32d80d8\",\n      \"sizeBytes\": 35027\n    },\n    {\n      \"filename\": \"tmaSti01.mp3\",\n      \"slot\": \"stim\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs9/11_13_29_1_blog205614_attach_0_51.mp3?original\",\n      \"sha256\": \"cff8843f2836494c49989a5c696c029b9bc60718a128558a5c8be61d9eece4ce\",\n      \"sizeBytes\": 28981\n    },\n    {\n      \"filename\": \"TMaWht00.mp3\",\n      \"slot\": \"voice_marine_what\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs7/11_13_29_1_blog205614_attach_0_54.mp3?original\",\n      \"sha256\": \"85ee5e955ff7132aa772a86e4e0f7712c104eaabc835590e9a2e405e7f10e1b0\",\n      \"sizeBytes\": 12926\n    },\n    {\n      \"filename\": \"TMaWht01.mp3\",\n      \"slot\": \"voice_marine_what\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs9/11_13_29_1_blog205614_attach_0_52.mp3?original\",\n      \"sha256\": \"285adb0847bc736e46d01629cce2521c20725cd66745367d123c12908bca014f\",\n      \"sizeBytes\": 18139\n    },\n    {\n      \"filename\": \"TMaWht02.mp3\",\n      \"slot\": \"voice_marine_what\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_62.mp3?original\",\n      \"sha256\": \"e4bffd178436b87efe64d1e5ee0b59a2ec0a6a8e36d8c036b4c08d3cfbe1bb7d\",\n      \"sizeBytes\": 25853\n    },\n    {\n      \"filename\": \"TMaWht03.mp3\",\n      \"slot\": \"voice_marine_what\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_63.mp3?original\",\n      \"sha256\": \"75e3699110660a7cd9e4c95912310daad621909ff3433f3fb39de25f18aa55f0\",\n      \"sizeBytes\": 23351\n    },\n    {\n      \"filename\": \"TMaYes00.mp3\",\n      \"slot\": \"voice_marine_yes\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs7/11_13_29_1_blog205614_attach_0_55.mp3?original\",\n      \"sha256\": \"cfa8ac158c80bcc0ff8a8c3f3e349adaae0af1fa7ae6b3bef8c0c61ff954eb9c\",\n      \"sizeBytes\": 17409\n    },\n    {\n      \"filename\": \"TMaYes01.mp3\",\n      \"slot\": \"voice_marine_yes\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs8/11_13_29_1_blog205614_attach_0_64.mp3?original\",\n      \"sha256\": \"2ad5d5770a66a7bfccc5d37faec2a2582d68cb67df8ec6843e0c32c2759f0db8\",\n      \"sizeBytes\": 20432\n    },\n    {\n      \"filename\": \"TMaYes02.mp3\",\n      \"slot\": \"voice_marine_yes\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs9/11_13_29_1_blog205614_attach_0_53.mp3?original\",\n      \"sha256\": \"12c8875aed89eac2973349b68fbf9e0fcbee6d69ad428d49e11d9350951dfa98\",\n      \"sizeBytes\": 20745\n    },\n    {\n      \"filename\": \"TMaYes03.mp3\",\n      \"slot\": \"voice_marine_yes\",\n      \"sourceUrl\": \"https://t1.daumcdn.net/tistoryfile/fs9/11_13_29_1_blog205614_attach_0_49.mp3?original\",\n      \"sha256\": \"a6e3febc16acf8cd4e7c5cd0fa23725ac769aa78734896d6c2ffa1bdea2cf2cb\",\n      \"sizeBytes\": 26479\n    }\n  ]\n}\n"
+  },
+  "mp3s": [
+    {
+      "relPath": "assets/original-audio/marine/TMaPss00.mp3",
+      "name": "TMaPss00.mp3",
+      "size": 23560,
+      "sha256": "829b4446ece8d873497dcdf1089799788b28e695bac60f4744389599883f5c3b"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaPss01.mp3",
+      "name": "TMaPss01.mp3",
+      "size": 29606,
+      "sha256": "421bff6640f009d470d46e06451b49a9048c9ec606efcc7228b6acd7e5510661"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaPss02.mp3",
+      "name": "TMaPss02.mp3",
+      "size": 39614,
+      "sha256": "77978632bfff24541c60434ae92c83c62c0ffeae3424fb6e6f335c2209ebd1dd"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaPss03.mp3",
+      "name": "TMaPss03.mp3",
+      "size": 42950,
+      "sha256": "7979d394cc8daa0de1523e1627ae9de3b1adc544b01b32493c724b2eee5af232"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaPss04.mp3",
+      "name": "TMaPss04.mp3",
+      "size": 41908,
+      "sha256": "3c25c3a6b987f4b58fb40006bdfbd1c5c3f7383034b2185945e99b42910f9756"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaPss05.mp3",
+      "name": "TMaPss05.mp3",
+      "size": 28772,
+      "sha256": "3868567423fa8919fd3e0f7d60d9592b647bee55967f7b4f12afc2ab3f956378"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaPss06.mp3",
+      "name": "TMaPss06.mp3",
+      "size": 69638,
+      "sha256": "de41ad123d5aef69217cb5a4c23d3bd752f72c6d2706160a47ecda7ce1cff0b1"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaRdy00.mp3",
+      "name": "TMaRdy00.mp3",
+      "size": 28772,
+      "sha256": "3868567423fa8919fd3e0f7d60d9592b647bee55967f7b4f12afc2ab3f956378"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaWht00.mp3",
+      "name": "TMaWht00.mp3",
+      "size": 12926,
+      "sha256": "85ee5e955ff7132aa772a86e4e0f7712c104eaabc835590e9a2e405e7f10e1b0"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaWht01.mp3",
+      "name": "TMaWht01.mp3",
+      "size": 18139,
+      "sha256": "285adb0847bc736e46d01629cce2521c20725cd66745367d123c12908bca014f"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaWht02.mp3",
+      "name": "TMaWht02.mp3",
+      "size": 25853,
+      "sha256": "e4bffd178436b87efe64d1e5ee0b59a2ec0a6a8e36d8c036b4c08d3cfbe1bb7d"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaWht03.mp3",
+      "name": "TMaWht03.mp3",
+      "size": 23351,
+      "sha256": "75e3699110660a7cd9e4c95912310daad621909ff3433f3fb39de25f18aa55f0"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaYes00.mp3",
+      "name": "TMaYes00.mp3",
+      "size": 17409,
+      "sha256": "cfa8ac158c80bcc0ff8a8c3f3e349adaae0af1fa7ae6b3bef8c0c61ff954eb9c"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaYes01.mp3",
+      "name": "TMaYes01.mp3",
+      "size": 20432,
+      "sha256": "2ad5d5770a66a7bfccc5d37faec2a2582d68cb67df8ec6843e0c32c2759f0db8"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaYes02.mp3",
+      "name": "TMaYes02.mp3",
+      "size": 20745,
+      "sha256": "12c8875aed89eac2973349b68fbf9e0fcbee6d69ad428d49e11d9350951dfa98"
+    },
+    {
+      "relPath": "assets/original-audio/marine/TMaYes03.mp3",
+      "name": "TMaYes03.mp3",
+      "size": 26479,
+      "sha256": "a6e3febc16acf8cd4e7c5cd0fa23725ac769aa78734896d6c2ffa1bdea2cf2cb"
+    },
+    {
+      "relPath": "assets/original-audio/marine/tmaSti00.mp3",
+      "name": "tmaSti00.mp3",
+      "size": 35027,
+      "sha256": "d721743b1fbc34ab982e36b5f64d9ecc4c1cf85b16fa42f7962acd2fd32d80d8"
+    },
+    {
+      "relPath": "assets/original-audio/marine/tmaSti01.mp3",
+      "name": "tmaSti01.mp3",
+      "size": 28981,
+      "sha256": "cff8843f2836494c49989a5c696c029b9bc60718a128558a5c8be61d9eece4ce"
+    }
+  ]
+}
