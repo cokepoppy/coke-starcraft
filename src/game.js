@@ -2346,9 +2346,11 @@
     const _edgeHoldMs = getEdgeScrollHoldMs(_candidateKey, _edgeNow);
     const _prevCamX = G.camX, _prevCamY = G.camY;
     if (_candidate) {
-      _edx = _candidate.dx;
-      // Require brief dwell at bottom map-edge strip so sweeping downward into #cmd-panel never jerks the map
-      _edy = (_candidate.dy === 1 && _edgeHoldMs < EDGE_SCROLL_BOTTOM_DWELL_MS) ? 0 : _candidate.dy;
+      // Require brief dwell at bottom map-edge strip (including bottom-left/bottom-right corners above #minimap-frame and #cmd-panel)
+      // so sweeping diagonally downward into bottom HUD controls never jerks the camera horizontally or vertically.
+      const _bottomDwellWaiting = (_candidate.dy === 1 && _edgeHoldMs < EDGE_SCROLL_BOTTOM_DWELL_MS);
+      _edx = _bottomDwellWaiting ? 0 : _candidate.dx;
+      _edy = _bottomDwellWaiting ? 0 : _candidate.dy;
       if (_edx !== 0 || _edy !== 0) {
         G.followId = null;
         const diag = (_edx !== 0 && _edy !== 0) ? Math.SQRT1_2 : 1;
@@ -10943,7 +10945,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-355',
+      version: 'local-356',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11342,7 +11344,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-355',
+      version: 'local-356',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11376,7 +11378,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local355.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local356.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');

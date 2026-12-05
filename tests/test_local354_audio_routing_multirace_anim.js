@@ -192,7 +192,7 @@ for (const uType of ['zealot', 'zergling', 'dragoon', 'hydralisk', 'tank']) {
 
 // Audit report stays strictly honest
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-355', `Expected version local-355, got ${rep.version}`);
+assert.strictEqual(rep.version, 'local-356', `Expected version local-356, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalAudioRecords, 0);
 assert.strictEqual(rep.verifiedOriginalSpriteRecords, 0);
 assert.strictEqual(rep.originalBlizzardSpritesComplete, false);

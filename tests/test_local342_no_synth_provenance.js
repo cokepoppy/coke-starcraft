@@ -152,7 +152,7 @@ function makeMockFile(relPath, content, isJson = false) {
   ]);
 
   const rep1 = T.getLocalAssetAuditReport();
-  assert.strictEqual(rep1.version, 'local-355', `Audit version must be local-355, got ${rep1.version}`);
+  assert.strictEqual(rep1.version, 'local-356', `Audit version must be local-356, got ${rep1.version}`);
   const r1 = rep1.records.find(r => r.slot === 'rifle');
   const c1 = rep1.records.find(r => r.slot === 'click');
   assert.strictEqual(r1.sourceUrl, 'https://example.invalid/sc-fixture', 'Manifest sourceUrl must propagate to audit record');
