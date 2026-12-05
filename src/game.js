@@ -144,16 +144,64 @@
         this.sfxVol = Math.max(0, Math.min(1, sfxV));
         try { localStorage.setItem('sc1_sfx_vol', String(this.sfxVol)); } catch (_) {}
       }
+      const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
+      const effBgmVol = Math.max(0, Math.min(1, mv * this.bgmVol));
       if (this.customBgmAudio) {
-        const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
-        this.customBgmAudio.volume = Math.max(0, Math.min(1, mv * this.bgmVol));
+        this.customBgmAudio.volume = effBgmVol;
+        if (effBgmVol <= 0 && !this.customBgmAudio.paused) { try { this.customBgmAudio.pause(); } catch (_) {} }
       }
+      if (this.previewAudio) {
+        this.previewAudio.volume = effBgmVol;
+        if (effBgmVol <= 0 && !this.previewAudio.paused) this.stopPreviewAudio();
+      }
+      const effSfxVol = Math.max(0, Math.min(1, mv * this.sfxVol));
+      if (effSfxVol <= 0) this.stopActiveBufferSources();
       return { bgmVol: this.bgmVol, sfxVol: this.sfxVol };
+    },
+    hasUserGesture: false,
+    pendingAudioDecodes: [],
+    _flushPendingPromise: null,
+    flushPendingAudioDecodes() {
+      if (this._flushPendingPromise) return this._flushPendingPromise;
+      if (!this.ctx || !this.pendingAudioDecodes || this.pendingAudioDecodes.length === 0) return Promise.resolve(0);
+      this._flushPendingPromise = (async () => {
+        let decoded = 0;
+        try {
+          while (this.pendingAudioDecodes && this.pendingAudioDecodes.length > 0) {
+            const queue = this.pendingAudioDecodes.splice(0, this.pendingAudioDecodes.length);
+            for (const item of queue) {
+              if (!item || !item.ab || !item.slotKey) continue;
+              try {
+                const buf = await this.ctx.decodeAudioData(item.ab.slice(0));
+                const pool = this.customPools[item.slotKey];
+                if (Array.isArray(pool)) {
+                  const idx = pool.indexOf(item.placeholder);
+                  if (idx >= 0) pool[idx] = buf;
+                  else pool.push(buf);
+                } else {
+                  this.customPools[item.slotKey] = [buf];
+                }
+                if (!this.customBuffers[item.slotKey] || this.customBuffers[item.slotKey]._pendingDecode) {
+                  this.customBuffers[item.slotKey] = buf;
+                }
+                decoded++;
+              } catch (decErr) {
+                this.lastDecodeError = 'decode_error:' + (decErr && decErr.message ? decErr.message : String(decErr));
+              }
+            }
+          }
+        } finally {
+          this._flushPendingPromise = null;
+        }
+        return decoded;
+      })();
+      return this._flushPendingPromise;
     },
     async loadLocalAudioFile(slotKey, file, sourceType = 'user_local_file', extraMeta = null) {
       if (!slotKey || !file) return false;
       if ((sourceType === 'user_local_cesp_manifest' || sourceType === 'user_local_cesp_folder') && !String(slotKey).startsWith('voice_')) return false;
-      this.unlock();
+      const _deferCtx = !!(extraMeta && extraMeta.deferAudioContext && !this.ctx && !this.hasUserGesture);
+      if (!_deferCtx) this.unlock();
       this.lastDecodeError = null;
       this._lastLoadedBlob = null;
       let ab = null;
@@ -217,8 +265,26 @@
         this.syncCustomBgm(cnt === 1);
         return true;
       }
-      if (!this.ctx || !ab) {
-        if (!this.lastDecodeError) this.lastDecodeError = !this.ctx ? 'no_audio_context' : 'empty_array_buffer';
+      if (!ab) {
+        if (!this.lastDecodeError) this.lastDecodeError = 'empty_array_buffer';
+        return false;
+      }
+      if (_deferCtx && !this.ctx) {
+        const placeholder = { _pendingDecode: true, slotKey, provKey };
+        if (!this.customPools[slotKey]) this.customPools[slotKey] = [];
+        if (!alreadyExists) {
+          this.customPools[slotKey].push(placeholder);
+          this.pendingAudioDecodes.push({ slotKey, ab, provKey, placeholder });
+        }
+        if (!this.customBuffers[slotKey]) this.customBuffers[slotKey] = placeholder;
+        const cnt = this.customPools[slotKey].length;
+        this.customMeta[slotKey] = cnt > 1 ? `${prov.filename} (池内${cnt}段)` : prov.filename;
+        this.customProvenance[slotKey] = prov;
+        this.customProvenanceList[provKey] = prov;
+        return true;
+      }
+      if (!this.ctx) {
+        if (!this.lastDecodeError) this.lastDecodeError = 'no_audio_context';
         return false;
       }
       try {
@@ -239,12 +305,65 @@
     allowSynthFallback: false,
     previewAudio: null,
     activeVoiceSource: null,
+    activeBufferSources: new Set(),
+    stopPreviewAudio() {
+      if (this.previewAudio) {
+        try { this.previewAudio.pause(); } catch (_) {}
+        this.previewAudio = null;
+      }
+    },
+    stopActiveVoice() {
+      if (this.activeVoiceSource) {
+        const vs = this.activeVoiceSource;
+        this.activeVoiceSource = null;
+        if (this.activeBufferSources) this.activeBufferSources.delete(vs);
+        try { vs.stop(); } catch (_) {}
+      }
+    },
+    stopActiveBufferSources() {
+      if (this.activeBufferSources && this.activeBufferSources.size > 0) {
+        const nodes = Array.from(this.activeBufferSources);
+        this.activeBufferSources.clear();
+        for (const n of nodes) {
+          try { n.stop(); } catch (_) {}
+        }
+      }
+      this.activeVoiceSource = null;
+    },
+    stopAllPlayback(clearBgmRef = false) {
+      this.stopPreviewAudio();
+      this.stopActiveBufferSources();
+      if (this.customBgmAudio) {
+        try { this.customBgmAudio.pause(); } catch (_) {}
+        if (clearBgmRef) { this.customBgmAudio = null; this.customBgmKey = null; }
+      }
+    },
+    setEnabled(nextEnabled) {
+      this.enabled = !!nextEnabled;
+      if (!this.enabled) this.stopAllPlayback(false);
+      else this.syncCustomBgm(false);
+      return this.enabled;
+    },
+    setMasterVolume(vol01) {
+      const v = Math.max(0, Math.min(1, Number.isFinite(Number(vol01)) ? Number(vol01) : 0.85));
+      this.masterVol = v;
+      if (v <= 0) {
+        this.stopAllPlayback(false);
+      } else {
+        this.setMixVolumes(this.bgmVol, this.sfxVol);
+        this.syncCustomBgm(false);
+      }
+      return this.masterVol;
+    },
     previewBgmSlot(slotKey) {
       this.unlock();
-      if (this.previewAudio) { try { this.previewAudio.pause(); } catch (_) {} this.previewAudio = null; }
+      this.stopPreviewAudio();
+      if (this.customBgmAudio && !this.customBgmAudio.paused) {
+        try { this.customBgmAudio.pause(); } catch (_) {}
+      }
       const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
       const bv = Number.isFinite(this.bgmVol) ? this.bgmVol : 0.65;
-      if (!this.enabled || mv <= 0 || bv <= 0) return { played: false, usedCustom: false, missingOriginal: false, slot: slotKey };
+      if (!this.enabled || mv <= 0 || bv <= 0) return { played: false, usedCustom: false, missingOriginal: false, muted: true, slot: slotKey };
       const url = this.customBgmUrls && this.customBgmUrls[slotKey];
       if (url) {
         const a = new Audio(url);
@@ -258,6 +377,11 @@
     },
     previewSfxSlot(slotKey, playFn) {
       this.unlock();
+      const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
+      const sv = Number.isFinite(this.sfxVol) ? this.sfxVol : 0.90;
+      if (!this.enabled || mv <= 0 || sv <= 0) {
+        return { played: false, usedCustom: false, missingOriginal: false, muted: true, slot: slotKey };
+      }
       const hasCustom = !!(this.customBuffers[slotKey] || (this.customPools[slotKey] && this.customPools[slotKey].length > 0));
       if (!hasCustom) {
         if (typeof addAlert === 'function') addAlert(`⚠ 原版音频未导入：${slotKey}（保持静音，不使用合成音冒充原版）`, 'warn');
@@ -267,6 +391,8 @@
       return { played: true, usedCustom: true, missingOriginal: false, slot: slotKey };
     },
     clearLocalAssets() {
+      this.stopAllPlayback(true);
+      this.pendingAudioDecodes = [];
       this.customBuffers = {};
       this.customPools = {};
       this.customLastPoolIdx = {};
@@ -278,7 +404,6 @@
       this.customBgmUrls = {};
       this.customBgmPools = {};
       this.customBgmIdx = {};
-      if (this.customBgmAudio) { try { this.customBgmAudio.pause(); } catch (_) {} this.customBgmAudio = null; this.customBgmKey = null; }
     },
     syncCustomBgm(forceRestart = false) {
       const trk = this.trackMode === 'auto' ? (G.race || 'terran') : this.trackMode;
@@ -286,11 +411,14 @@
       const pool = this.customBgmPools[key] && this.customBgmPools[key].length ? this.customBgmPools[key] : (this.customBgmUrls[key] ? [this.customBgmUrls[key]] : []);
       const idx = (this.customBgmIdx[key] || 0) % Math.max(1, pool.length);
       const url = pool[idx] || null;
-      const shouldPlay = !!(url && this.enabled && this.bgmOn && G.running && !G.paused);
+      const mv = Number.isFinite(this.masterVol) ? this.masterVol : 0.85;
+      const bv = Number.isFinite(this.bgmVol) ? this.bgmVol : 0.65;
+      const shouldPlay = !!(url && this.enabled && this.bgmOn && mv > 0 && bv > 0 && G.running && !G.paused);
       if (!shouldPlay) {
         if (this.customBgmAudio && !this.customBgmAudio.paused) { try { this.customBgmAudio.pause(); } catch (_) {} }
         return !!url;
       }
+      this.stopPreviewAudio();
       if (!this.customBgmAudio || this.customBgmKey !== key || forceRestart) {
         if (this.customBgmAudio) { try { this.customBgmAudio.pause(); } catch (_) {} }
         const a = new Audio(url);
@@ -327,13 +455,17 @@
       if (mv <= 0 || sv <= 0) return false;
       const pool = this.customPools[key];
       let buf = null;
-      if (pool && pool.length > 0) {
-        let idx = Math.floor(Math.random() * pool.length);
-        if (pool.length > 1 && idx === this.customLastPoolIdx[key]) idx = (idx + 1) % pool.length;
+      const readyPool = (pool && pool.length > 0) ? pool.filter(b => b && !b._pendingDecode) : null;
+      if (readyPool && readyPool.length > 0) {
+        let idx = Math.floor(Math.random() * readyPool.length);
+        if (readyPool.length > 1 && idx === this.customLastPoolIdx[key]) idx = (idx + 1) % readyPool.length;
         this.customLastPoolIdx[key] = idx;
-        buf = pool[idx];
-      } else if (this.customBuffers[key]) {
+        buf = readyPool[idx];
+      } else if (this.customBuffers[key] && !this.customBuffers[key]._pendingDecode) {
         buf = this.customBuffers[key];
+      } else if (this.pendingAudioDecodes && this.pendingAudioDecodes.length > 0) {
+        this.flushPendingAudioDecodes().then(n => { if (n > 0) this.playCustom(key, vol); }).catch(() => {});
+        return false;
       }
       if (!buf) return false;
       try {
@@ -344,10 +476,13 @@
         const s = this.ctx.createBufferSource(); s.buffer = buf;
         const g = this.ctx.createGain(); g.gain.value = Math.max(0.001, vol * mv * sv);
         s.connect(g); g.connect(this.ctx.destination);
-        if (String(key).startsWith('voice_')) {
-          this.activeVoiceSource = s;
-          s.onended = () => { if (this.activeVoiceSource === s) this.activeVoiceSource = null; };
-        }
+        if (this.activeBufferSources) this.activeBufferSources.add(s);
+        const isVoice = String(key).startsWith('voice_');
+        if (isVoice) this.activeVoiceSource = s;
+        s.onended = () => {
+          if (this.activeBufferSources) this.activeBufferSources.delete(s);
+          if (isVoice && this.activeVoiceSource === s) this.activeVoiceSource = null;
+        };
         s.start(); return true;
       } catch (_) { return false; }
     },
@@ -378,11 +513,15 @@
       return false;
     },
     unlock() {
+      this.hasUserGesture = true;
       if (!this.ctx) {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (AC) this.ctx = new AC();
       }
       if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx && this.pendingAudioDecodes && this.pendingAudioDecodes.length > 0) {
+        this.flushPendingAudioDecodes().catch(() => {});
+      }
     },
     tone(freq, dur, type = 'square', vol = 0.075, endFreq = null, delay = 0) {
       if (!this.allowSynthFallback || !this.enabled || !this.ctx) return;
@@ -564,7 +703,7 @@
       if (this.bgmTimer) clearInterval(this.bgmTimer);
       this.bgmTimer = setInterval(() => { this.stepBgm(); }, 240);
     },
-    stopBgm() { if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } if (this.customBgmAudio) { try { this.customBgmAudio.pause(); } catch (_) {} } }
+    stopBgm() { if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } this.stopAllPlayback(false); }
   };
 
   /* ============================================================
@@ -1776,6 +1915,7 @@
   }
 
   function initMatch(diff) {
+    if (typeof SFX !== 'undefined' && typeof SFX.stopAllPlayback === 'function') SFX.stopAllPlayback(true);
     G.difficulty = diff || G.difficulty;
     document.body.dataset.race = G.race || 'terran';
     drawHudIcons();
@@ -9362,7 +9502,7 @@
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
-      e.preventDefault(); SFX.unlock(); SFX.enabled = !SFX.enabled;
+      e.preventDefault(); SFX.unlock(); SFX.setEnabled(!SFX.enabled);
       const b = document.getElementById('btn-audio');
       if (b) { b.textContent = SFX.enabled ? '音效:开' : '音效:关'; b.classList.toggle('active', SFX.enabled); }
       addAlert(SFX.enabled ? '🔊 战斗音效已开启 (Ctrl+S)' : '🔇 战斗音效已静音 (Ctrl+S)', 'info');
@@ -9572,6 +9712,7 @@
     refreshSaveSlotLabel();
     if (!G.running) return;
     G.paused = true;
+    if (typeof SFX !== 'undefined' && typeof SFX.stopAllPlayback === 'function') SFX.stopAllPlayback(false);
     document.getElementById('modal-start').style.display = 'none';
     document.getElementById('modal-end').style.display = 'none';
     document.getElementById('modal-menu').style.display = 'block';
@@ -9675,7 +9816,7 @@
   });
   document.getElementById('btn-army').addEventListener('click', () => { SFX.unlock(); selectAllArmy(); });
   document.getElementById('btn-audio').addEventListener('click', () => {
-    SFX.unlock(); SFX.enabled = !SFX.enabled;
+    SFX.unlock(); SFX.setEnabled(!SFX.enabled);
     const btn = document.getElementById('btn-audio');
     btn.textContent = SFX.enabled ? '音效:开' : '音效:关';
     btn.classList.toggle('active', SFX.enabled);
@@ -10438,7 +10579,7 @@
       const fakeFile = r.blob;
       try { if (!fakeFile.name) Object.defineProperty(fakeFile, 'name', { value: r.filename || 'cached', configurable: true }); } catch (_) {}
       if (r.kind === 'audio' && r.slot) {
-        if (await SFX.loadLocalAudioFile(r.slot, fakeFile, r.sourceType || 'user_local_idb_cache', { relPath: r.relPath || r.filename, sourceUrl: r.sourceUrl || null, rightsHolder: r.rightsHolder || null, manifestLicense: r.manifestLicense || null, manifestAuthor: r.manifestAuthor || null, packName: r.packName || null })) restored++;
+        if (await SFX.loadLocalAudioFile(r.slot, fakeFile, r.sourceType || 'user_local_idb_cache', { relPath: r.relPath || r.filename, sourceUrl: r.sourceUrl || null, rightsHolder: r.rightsHolder || null, manifestLicense: r.manifestLicense || null, manifestAuthor: r.manifestAuthor || null, packName: r.packName || null, deferAudioContext: !SFX.hasUserGesture })) restored++;
       } else if (r.kind === 'portrait' && r.slot) {
         if (await loadLocalPortraitFile(r.slot, fakeFile, r.animState || 'default', true)) restored++;
       } else if (r.kind === 'sprite' && r.slot) {
@@ -10945,7 +11086,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-356',
+      version: 'local-359',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11344,7 +11485,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-356',
+      version: 'local-359',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11378,7 +11519,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local356.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local359.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');
@@ -11909,7 +12050,7 @@
   });
   document.getElementById('vol-slider').addEventListener('input', e => {
     const v = Number(e.target.value);
-    SFX.masterVol = v / 100;
+    SFX.setMasterVolume(v / 100);
     document.getElementById('vol-val').textContent = v + '%';
     try { localStorage.setItem('sc1_web_vol', String(v)); } catch (_) {}
   });

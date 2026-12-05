@@ -140,9 +140,9 @@ const infoHtml = document.getElementById('sprite-preview-info').innerHTML;
 assert(infoHtml.includes('测试夹具') || infoHtml.includes('test_fixture'), `Preview info must clearly badge non-original test fixture, got ${infoHtml}`);
 assert(typeof T.cycleSpritePreviewState === 'function', 'cycleSpritePreviewState helper must exist');
 
-// 4. Manifest template version updated to local-356 with provenance & mask example
+// 4. Manifest template version updated to local-359 with provenance & mask example
 const tpl = T.buildLocalAssetsManifestTemplate();
-assert.strictEqual(tpl.version, 'local-356', `Manifest template version must be local-356, got ${tpl.version}`);
+assert.strictEqual(tpl.version, 'local-359', `Manifest template version must be local-359, got ${tpl.version}`);
 assert(tpl.sprites.some(s => s.isMask === true), 'Manifest template must include team-color isMask example');
 
 console.log('LOCAL_349_EDGE_HUD_SPRITE_PREVIEW_TEST=PASS');

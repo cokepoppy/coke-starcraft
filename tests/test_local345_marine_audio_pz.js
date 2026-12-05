@@ -225,6 +225,7 @@ function makeMockFile(relPath, contentOrSize, isJson = false) {
   const { T: T2 } = boot(sharedIdb);
   const restored = await T2.restoreLocalAssetsFromDb();
   assert.strictEqual(restored, 18, `IndexedDB reload must restore all 18 Marine entries, got ${restored}`);
+  T2.SFX.unlock(); if (typeof T2.SFX.flushPendingAudioDecodes === 'function') await T2.SFX.flushPendingAudioDecodes();
   assert.strictEqual(T2.SFX.playUnitVoice('marine', 'pissed'), true, 'Restored Marine pissed voice must play after reload');
 
   // 5. Protoss Pylon power placement & power-loss production freeze

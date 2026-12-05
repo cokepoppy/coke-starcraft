@@ -201,7 +201,7 @@ assert.strictEqual(T.G.deathAnims.length, 0, 'Finished building deathAnim must c
 
 // Audit stays strictly honest
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-356', `Expected version local-356, got ${rep.version}`);
+assert.strictEqual(rep.version, 'local-359', `Expected version local-359, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalAudioRecords, 0);
 assert.strictEqual(rep.verifiedOriginalSpriteRecords, 0);
 

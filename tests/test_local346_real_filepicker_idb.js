@@ -226,6 +226,8 @@ function makeEphemeralFile(name, webkitRelativePath, content, isJson = false) {
   assert.strictEqual(T2.getLocalAssetAuditReport().verifiedOriginalAudioRecords, 0, 'verifiedOriginalAudioRecords must remain 0');
   const marineAfterReload = T2.getVoiceSlotSummary('voice_marine');
   assert(marineAfterReload && marineAfterReload.includes('16段'), `Reloaded voice_marine must still show 16段, got ${marineAfterReload}`);
+  T2.SFX.unlock();
+  if (typeof T2.SFX.flushPendingAudioDecodes === 'function') await T2.SFX.flushPendingAudioDecodes();
   assert.strictEqual(T2.SFX.playUnitVoice('marine', 'pissed'), true, 'Reloaded Marine voice must play');
 
   console.log('LOCAL_346_REAL_FILEPICKER_IDB_TEST=PASS (reloaded=139: 121 CESP + 18 Marine/Stim)');

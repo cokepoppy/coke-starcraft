@@ -209,6 +209,7 @@ function makeMockFile(relPath, contentStrOrSize, isJson = false) {
   assert(restored >= 116, `IndexedDB reload must restore all imported voice entries (>=116), got ${restored}`);
   const restoredBad = Object.values(T2.SFX.customProvenanceList).filter(r => !r.slot.startsWith('voice_'));
   assert.strictEqual(restoredBad.length, 0, 'Restored CESP records must remain strictly in voice_* slots');
+  T2.SFX.unlock(); if (typeof T2.SFX.flushPendingAudioDecodes === 'function') await T2.SFX.flushPendingAudioDecodes();
   assert.strictEqual(T2.SFX.playUnitVoice('scv', 'yes'), true, 'Restored SCV voice must play after reload');
   assert.strictEqual(T2.SFX.playUnitVoice('marine', 'yes'), true, 'Restored community Terran voice must play for Marine after reload');
 
