@@ -10347,9 +10347,9 @@
       } else if (r.kind === 'portrait' && r.slot) {
         if (await loadLocalPortraitFile(r.slot, fakeFile, r.animState || 'default', true)) restored++;
       } else if (r.kind === 'sprite' && r.slot) {
-        if (await loadLocalSpriteFile(r.slot, fakeFile, r.animState || 'default', Object.assign({}, r.opts || {}, { skipDbSave: true, sourceType: r.sourceType || 'user_local_idb_cache' }))) restored++;
+        if (await loadLocalSpriteFile(r.slot, fakeFile, r.animState || 'default', Object.assign({}, r.opts || {}, { skipDbSave: true, sourceType: r.sourceType || 'user_local_idb_cache', sourceUrl: r.sourceUrl || null, rightsHolder: r.rightsHolder || null, manifestLicense: r.manifestLicense || null }))) restored++;
       } else if (r.kind === 'sprite_mask' && r.slot) {
-        if (await loadLocalSpriteMaskFile(r.slot, fakeFile, r.animState || 'default', { skipDbSave: true, sourceType: r.sourceType || 'user_local_idb_cache' })) restored++;
+        if (await loadLocalSpriteMaskFile(r.slot, fakeFile, r.animState || 'default', { skipDbSave: true, sourceType: r.sourceType || 'user_local_idb_cache', sourceUrl: r.sourceUrl || null, rightsHolder: r.rightsHolder || null, manifestLicense: r.manifestLicense || null })) restored++;
       }
     }
     if (restored > 0) { renderAssetsModal(); renderSpriteAssetList(); renderAssetAuditPanel(); }
@@ -10470,6 +10470,24 @@
       return cvs;
     } catch (_) { return null; }
   }
+  function buildSpriteProvenance(slot, kind, animState, filename, sizeBytes, digest, opts, srcType, extra = null) {
+    const clean = (v) => { const s = String(v || '').trim(); return s ? s : '未核验'; };
+    const uiMeta = (typeof readUserProvenanceInputs === 'function') ? readUserProvenanceInputs() : {};
+    const sourceUrl = clean((opts && opts.sourceUrl) || uiMeta.sourceUrl);
+    const rightsHolder = clean((opts && opts.rightsHolder) || uiMeta.rightsHolder);
+    const manifestLicense = clean((opts && opts.manifestLicense) || uiMeta.manifestLicense);
+    const isTestFixture = srcType === 'test_fixture_non_original';
+    const hasNoLicense = (manifestLicense === '未核验' || /无再分发许可|no license/i.test(manifestLicense));
+    const provenanceStatus = isTestFixture
+      ? 'test_fixture_non_original'
+      : ((sourceUrl !== '未核验' && rightsHolder !== '未核验' && !hasNoLicense) ? 'user_declared_unverified' : 'unverified_local');
+    return Object.assign({
+      slot, kind, animState, filename, sizeBytes, digest,
+      sourceType: srcType, isTestFixture, provenanceStatus,
+      sourceUrl, rightsHolder, manifestLicense,
+      importedAt: new Date().toISOString(), verifiedInHostChrome: false
+    }, extra || {});
+  }
   async function loadLocalSpriteMaskFile(unitKey, file, animState = 'default', opts = null) {
     if (!unitKey || !file) return false;
     const stKey = SPRITE_ANIM_STATES.includes(animState) ? animState : 'default';
@@ -10493,11 +10511,8 @@
         if (!ART_SHEET[unitKey] || ART_SHEET[unitKey].img) ART_SHEET[unitKey] = {};
         if (!ART_SHEET[unitKey][stKey]) ART_SHEET[unitKey][stKey] = { img: null, frames: 1, rows: 1, fw: img.naturalWidth || 48, fh: img.naturalHeight || 48, scale: 1, fps: 12, offsetX: 0, offsetY: 0 };
         ART_SHEET[unitKey][stKey].maskImg = img;
-        LOCAL_SPRITE_PROVENANCE[urlKey] = {
-          slot: unitKey, kind: 'sprite_mask', animState: stKey, filename: file.name || 'mask.png',
-          sizeBytes, digest, sourceType: srcType, isTestFixture: srcType === 'test_fixture_non_original',
-          importedAt: new Date().toISOString(), verifiedInHostChrome: false
-        };
+        const _spProv = buildSpriteProvenance(unitKey, 'sprite_mask', stKey, file.name || 'mask.png', sizeBytes, digest, opts, srcType);
+        LOCAL_SPRITE_PROVENANCE[urlKey] = _spProv;
         renderSpriteAssetList();
         renderAssetAuditPanel();
         resolve(true);
@@ -10506,7 +10521,8 @@
       img.src = url;
     });
     if (ok && !(opts && opts.skipDbSave) && LOCAL_ASSET_DB.enabled) {
-      await LOCAL_ASSET_DB.put({ id: `sprite_mask::${urlKey}`, kind: 'sprite_mask', slot: unitKey, animState: stKey, filename: file.name || 'mask.png', sourceType: srcType, blob: persistBlob });
+      const _mp = LOCAL_SPRITE_PROVENANCE[urlKey] || {};
+      await LOCAL_ASSET_DB.put({ id: `sprite_mask::${urlKey}`, kind: 'sprite_mask', slot: unitKey, animState: stKey, filename: file.name || 'mask.png', sourceType: srcType, sourceUrl: _mp.sourceUrl || '未核验', rightsHolder: _mp.rightsHolder || '未核验', manifestLicense: _mp.manifestLicense || '未核验', blob: persistBlob });
     }
     return ok;
   }
@@ -10550,7 +10566,7 @@
             mergeAudioMap(audioByBase, p2.byBase);
           }
           const entries = (j && Array.isArray(j.sprites)) ? j.sprites : (Array.isArray(j) ? j : []);
-          entries.forEach(it => { if (it && it.file && it.unit) spriteManifest[String(it.file).toLowerCase().split(/[\\/]/).pop()] = Object.assign({ sourceType: (j && j.sourceType) || 'user_local_sprite_manifest' }, it); });
+          entries.forEach(it => { if (it && it.file && it.unit) spriteManifest[String(it.file).toLowerCase().split(/[\\/]/).pop()] = Object.assign({ sourceType: (j && j.sourceType) || 'user_local_sprite_manifest', sourceUrl: (j && (j.sourceUrl || j.source_url || j.sourcePage)) || null, rightsHolder: (j && (j.rightsHolder || j.rights_holder)) || null, manifestLicense: (j && j.license) || null }, it); });
         } catch (_) {}
       }
     }
@@ -10571,10 +10587,10 @@
         const matched = mf ? { unit: mf.unit, state: mf.state || 'default', isMask: !!mf.isMask } : matchOriginalSpriteSlot(fn);
         if (!matched) { skipped++; LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'unmatched_sprite_name' }); continue; }
         if (matched.isMask) {
-          if (await loadLocalSpriteMaskFile(matched.unit, f, matched.state, mf ? { sourceType: mf.sourceType } : null)) maskOk++;
+          if (await loadLocalSpriteMaskFile(matched.unit, f, matched.state, mf ? { sourceType: mf.sourceType, sourceUrl: mf.sourceUrl, rightsHolder: mf.rightsHolder, manifestLicense: mf.manifestLicense } : null)) maskOk++;
           else { skipped++; LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'mask_load_failed' }); }
         } else {
-          const ok = await loadLocalSpriteFile(matched.unit, f, matched.state, mf ? { frames: mf.frames, directions: mf.directions, fps: mf.fps, scale: mf.scale, offsetX: mf.offsetX, offsetY: mf.offsetY, sourceType: mf.sourceType || 'user_local_sprite_manifest' } : null);
+          const ok = await loadLocalSpriteFile(matched.unit, f, matched.state, mf ? { frames: mf.frames, directions: mf.directions, fps: mf.fps, scale: mf.scale, offsetX: mf.offsetX, offsetY: mf.offsetY, sourceType: mf.sourceType || 'user_local_sprite_manifest', sourceUrl: mf.sourceUrl, rightsHolder: mf.rightsHolder, manifestLicense: mf.manifestLicense } : null);
           if (ok) spriteOk++; else { skipped++; LAST_IMPORT_SKIPPED.push({ relPath: rel, reason: 'sprite_load_failed' }); }
         }
       } else if (/\.(wav|mp3|ogg|m4a|flac|webm)$/i.test(base) || (f.type && f.type.startsWith('audio/'))) {
@@ -10764,12 +10780,7 @@
         if (stKey === 'default' || stKey === 'idle') ART_IMG[unitKey] = img;
         if (!LOCAL_SPRITE_META[unitKey]) LOCAL_SPRITE_META[unitKey] = {};
         LOCAL_SPRITE_META[unitKey][stKey] = `${file.name || 'local.png'} (${frames}帧×${rows}向)`;
-        LOCAL_SPRITE_PROVENANCE[urlKey] = {
-          slot: unitKey, kind: 'sprite', animState: stKey, filename: file.name || 'local.png',
-          sizeBytes, digest, frames, directions: rows,
-          sourceType: srcType, isTestFixture: srcType === 'test_fixture_non_original',
-          importedAt: new Date().toISOString(), verifiedInHostChrome: false
-        };
+        LOCAL_SPRITE_PROVENANCE[urlKey] = buildSpriteProvenance(unitKey, 'sprite', stKey, file.name || 'local.png', sizeBytes, digest, opts, srcType, { frames, directions: rows });
         renderSpriteAssetList();
         renderAssetAuditPanel();
         addAlert(`🎨 已在本地加载精灵 ${unitKey}[${stKey}]: ${LOCAL_SPRITE_META[unitKey][stKey]}`, 'ok');
@@ -10779,7 +10790,8 @@
       img.src = url;
     });
     if (ok && !(opts && opts.skipDbSave) && LOCAL_ASSET_DB.enabled) {
-      await LOCAL_ASSET_DB.put({ id: `sprite::${urlKey}`, kind: 'sprite', slot: unitKey, animState: stKey, filename: file.name || 'local.png', sourceType: srcType, opts: opts ? { frames: opts.frames, directions: opts.directions, fps: opts.fps, scale: opts.scale, offsetX: opts.offsetX, offsetY: opts.offsetY } : null, blob: persistBlob });
+      const _sp = LOCAL_SPRITE_PROVENANCE[urlKey] || {};
+      await LOCAL_ASSET_DB.put({ id: `sprite::${urlKey}`, kind: 'sprite', slot: unitKey, animState: stKey, filename: file.name || 'local.png', sourceType: srcType, sourceUrl: _sp.sourceUrl || '未核验', rightsHolder: _sp.rightsHolder || '未核验', manifestLicense: _sp.manifestLicense || '未核验', opts: opts ? { frames: opts.frames, directions: opts.directions, fps: opts.fps, scale: opts.scale, offsetX: opts.offsetX, offsetY: opts.offsetY } : null, blob: persistBlob });
     }
     return ok;
   }
@@ -10800,9 +10812,10 @@
       const states = {};
       for (const st of SPRITE_ANIM_STATES) {
         const sh = bundle[st];
+        const spProv = LOCAL_SPRITE_PROVENANCE[`${s.key}:${st}`] || null;
         states[st] = sh && sh.img
-          ? { status: 'loaded_local_sheet', frames: sh.frames || 1, directions: sh.rows || 1, fps: sh.fps || 12, hasMask: !!sh.maskImg }
-          : { status: 'unloaded_procedural_approx' };
+          ? { status: 'loaded_local_sheet', frames: sh.frames || 1, directions: sh.rows || 1, fps: sh.fps || 12, hasMask: !!sh.maskImg, isTestFixture: !!(spProv && spProv.isTestFixture), provenanceStatus: (spProv && spProv.provenanceStatus) || 'unverified_local' }
+          : { status: 'unloaded_procedural_approx', isTestFixture: false, provenanceStatus: 'unloaded_procedural_approx' };
       }
       return { key: s.key, race: s.race, label: s.label, states, anchorVerified: false };
     });
@@ -10829,18 +10842,25 @@
       unitVoice: summarizeCat(slotKeysByCat.unitVoice),
       communityVoice: { files: audioRecs.filter(r => r && classifyAudioSlotCategory(r.slot) === 'community_voice').length }
     };
-    const hasTestFixtures = audioRecs.some(r => r && r.isTestFixture);
+    const hasTestFixtures = records.some(r => r && r.isTestFixture);
     const verifiedOriginalCount = audioRecs.filter(r => r && r.provenanceStatus === 'verified_original').length;
     const candidateLocalOriginalCount = audioRecs.filter(r => r && !r.isTestFixture && r.sourceType !== 'user_local_cesp_manifest' && r.sourceType !== 'user_local_cesp_folder' && r.provenanceStatus !== 'verified_original').length;
+    const spriteStateRecs = spriteRecs.filter(r => r && r.kind === 'sprite' && SPRITE_ANIM_STATES.includes(r.animState));
+    const spriteMaskRecs = spriteRecs.filter(r => r && r.kind === 'sprite_mask');
+    const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
+    const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-347',
+      version: 'local-348',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
+      originalBlizzardSpritesComplete: false,
       allowSynthFallback: !!SFX.allowSynthFallback,
       hasTestFixtures,
       verifiedOriginalAudioRecords: verifiedOriginalCount,
       candidateLocalOriginalAudioRecords: candidateLocalOriginalCount,
+      verifiedOriginalSpriteRecords: verifiedOriginalSpriteCount,
+      testFixtureSpriteRecords: testFixtureSpriteCount,
       indexedDbEnabled: LOCAL_ASSET_DB.enabled,
       indexedDbCachedCount: LOCAL_ASSET_DB.cachedCount,
       audioSlotsTotal: LOCAL_AUDIO_SLOTS.length,
@@ -10849,7 +10869,8 @@
       audioByCategory,
       spriteUnitsTotal: LOCAL_SPRITE_SLOTS.length,
       spriteAnimStatesTotal: LOCAL_SPRITE_SLOTS.length * SPRITE_ANIM_STATES.length,
-      spriteAnimStatesLoaded: spriteRecs.length,
+      spriteAnimStatesLoaded: spriteStateRecs.length,
+      spriteMasksLoaded: spriteMaskRecs.length,
       totalBytes,
       animationInventory: (typeof getUnitAnimationInventory === 'function') ? getUnitAnimationInventory() : [],
       records
@@ -11009,31 +11030,10 @@
   });
   setTimeout(() => { restoreLocalAssetsFromDb().catch(() => {}); }, 200);
   document.getElementById('input-batch-sprites')?.addEventListener('change', async ev => {
-    const files = Array.from(ev.target.files || []);
-    let spriteManifest = {};
-    for (const f of files) {
-      if (/\.json$/i.test(f.name || '') && f.text) {
-        try {
-          const j = JSON.parse(await f.text());
-          if (j && typeof j === 'object') {
-            const entries = Array.isArray(j.sprites) ? j.sprites : (Array.isArray(j) ? j : []);
-            entries.forEach(it => {
-              if (it && it.file && it.unit) spriteManifest[String(it.file).toLowerCase().split(/[\\/]/).pop()] = it;
-            });
-          }
-        } catch (_) {}
-      }
-    }
-    let ok = 0;
-    const imgFiles = files.filter(f => !/\.json$/i.test(f.name || ''));
-    for (const f of imgFiles) {
-      const base = String(f.name || '').toLowerCase().split(/[\\/]/).pop();
-      const mf = spriteManifest[base];
-      const matched = mf ? { unit: mf.unit, state: mf.state || 'default' } : matchOriginalSpriteSlot(f.name);
-      if (matched && await loadLocalSpriteFile(matched.unit, f, matched.state, mf ? { frames: mf.frames, directions: mf.directions, fps: mf.fps, scale: mf.scale, offsetX: mf.offsetX, offsetY: mf.offsetY, sourceType: 'user_local_sprite_manifest' } : null)) ok++;
-    }
-    if (ev.target) ev.target.value = '';
-    if (imgFiles.length > 0) addAlert(`本机精灵 PNG 批量导入：匹配成功 ${ok}/${imgFiles.length} 个文件`, ok > 0 ? 'info' : 'warn');
+    const picked = Array.from(ev.target.files || []);
+    ev.target.value = '';
+    const res = await importLocalAssetBatch(picked);
+    addAlert(`🎨 本机精灵导入：精灵 ${res.spriteOk} · 队色遮罩 ${res.maskOk}（跳过 ${res.skipped}，纯本机 IndexedDB）`, (res.spriteOk + res.maskOk) > 0 ? 'ok' : 'warn');
   });
   let _spritePreviewTimer = null;
   let _spritePreviewDirection32 = 0;
