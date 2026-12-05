@@ -1649,24 +1649,27 @@
     return 0.56;
   }
   function resolveDeathAnimationFrame(da) {
-    const key = da && da.type ? da.type : null;
-    const dSheet = (key && typeof ART_SHEET !== 'undefined' && ART_SHEET[key]) ? ART_SHEET[key].death : null;
-    if (!dSheet || !dSheet.img) return { hasSheet: false };
+    const key = da ? (da.sheetKey || da.type || null) : null;
+    const dSheet = (key && typeof ART_SHEET !== 'undefined' && ART_SHEET[key])
+      ? (ART_SHEET[key].death || (key === 'tank_siege' && ART_SHEET.tank ? ART_SHEET.tank.death : null))
+      : null;
+    if (!dSheet || !dSheet.img) return { hasSheet: false, hasMask: false };
     const dFrames = Math.max(1, dSheet.frames || 1);
     const dFps = (Number.isFinite(dSheet.fps) && dSheet.fps > 0) ? dSheet.fps : 12;
     const frameIdx = Math.min(dFrames - 1, Math.floor((Number(da.t) || 0) * dFps));
     const dRows = Math.max(1, dSheet.rows || 1);
     const dir = (dRows >= 8 && typeof resolveSpriteSheetDirection === 'function')
       ? resolveSpriteSheetDirection(Number.isFinite(da.angle) ? da.angle : 0, dRows)
-      : { rowIdx: 0, mirrored: !!da.flip };
+      : { rowIdx: 0, mirrored: !!da.flip, direction32: 0 };
     const sc = (Number.isFinite(dSheet.scale) && dSheet.scale > 0) ? dSheet.scale : 1;
     const dw = Math.max(1, Math.round(dSheet.fw * sc));
     const dh = Math.max(1, Math.round(dSheet.fh * sc));
     const ox = Number.isFinite(dSheet.offsetX) ? dSheet.offsetX : 0;
     const oy = Number.isFinite(dSheet.offsetY) ? dSheet.offsetY : 0;
     return {
-      hasSheet: true, sheet: dSheet, frameIdx,
-      rowIdx: dir.rowIdx, mirrored: !!dir.mirrored,
+      hasSheet: true, hasMask: !!dSheet.maskImg, sheet: dSheet, frameIdx,
+      rowIdx: dir.rowIdx, mirrored: !!dir.mirrored, direction32: dir.direction32,
+      scale: sc, offsetX: ox, offsetY: oy,
       dw, dh, drawX: Math.floor(-dw / 2 + ox), drawY: Math.floor(-dh / 2 + oy)
     };
   }
@@ -1690,11 +1693,20 @@
     const sheet = sheetBundle
       ? (sheetBundle.img ? sheetBundle : (sheetBundle[animState] || sheetBundle.default || sheetBundle.idle || sheetBundle.walk || null))
       : null;
-    const hasMultiFrameSheet = !!(sheet && sheet.img && sheet.frames >= 2);
+    const hasSpriteSheet = !!(sheet && sheet.img);
+    const hasMask = !!(sheet && sheet.maskImg);
+    const hasMultiFrameSheet = !!(hasSpriteSheet && sheet.frames >= 2);
     const sheetRows = (sheet && sheet.rows) ? sheet.rows : 1;
     const sheetDirection = resolveSpriteSheetDirection(effAng, sheetRows);
+    const sc = (sheet && Number.isFinite(sheet.scale) && sheet.scale > 0) ? sheet.scale : 1;
+    const dw = hasSpriteSheet ? Math.max(1, Math.round(sheet.fw * sc)) : 0;
+    const dh = hasSpriteSheet ? Math.max(1, Math.round(sheet.fh * sc)) : 0;
+    const ox = (sheet && Number.isFinite(sheet.offsetX)) ? sheet.offsetX : 0;
+    const oy = (sheet && Number.isFinite(sheet.offsetY)) ? sheet.offsetY : 0;
+    const drawX = hasSpriteSheet ? Math.floor(-dw / 2 + ox) : 0;
+    const drawY = hasSpriteSheet ? Math.floor(-dh / 2 + oy) : 0;
     let frameIdx = 0;
-    if (sheet && sheet.img) {
+    if (hasSpriteSheet) {
       const fTotal = Math.max(1, sheet.frames || 1);
       const sheetFps = (Number.isFinite(sheet.fps) && sheet.fps > 0) ? sheet.fps : 12;
       if (animState === 'attack') {
@@ -1708,8 +1720,9 @@
       }
     }
     return {
-      animState, sheet, sheetBundle, hasMultiFrameSheet, frameIdx,
+      animState, sheet, sheetBundle, hasSpriteSheet, hasMultiFrameSheet, hasMask, frameIdx,
       rowIdx: sheetDirection.rowIdx, mirrored: sheetDirection.mirrored, direction32: sheetDirection.direction32,
+      scale: sc, offsetX: ox, offsetY: oy, dw, dh, drawX, drawY,
       effAng, dir8, facingNorth, flip, moving, stride, fireFrame
     };
   }
@@ -3534,7 +3547,7 @@
           G.decals.push({ x: e.x, y: e.y, r: e.def.isBuilding ? 24 : 11, color: dCol });
         }
         if (!e.def.isBuilding) {
-          if (G.deathAnims) G.deathAnims.push({ type: e.type, team: e.team, x: e.x, y: e.y, r: e.def.r || 14, race: e.def.protoss ? 'protoss' : (e.def.zerg ? 'zerg' : (e.def.mech || e.def.flying ? 'mech' : 'bio')), angle: (e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0)), flip: Math.cos(e.angle || 0) < 0, t: 0, maxT: getEntityDeathClipDuration(e) });
+          if (G.deathAnims) G.deathAnims.push({ type: e.type, sheetKey: (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type, team: e.team, x: e.x, y: e.y, r: e.def.r || 14, race: e.def.protoss ? 'protoss' : (e.def.zerg ? 'zerg' : (e.def.mech || e.def.flying ? 'mech' : 'bio')), angle: (e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0)), flip: Math.cos(e.angle || 0) < 0, t: 0, maxT: getEntityDeathClipDuration(e) });
           if (e.def.protoss) {
             G.ripples.push({ x: e.x, y: e.y, t: 0, maxT: 0.55, color: '#58f4ff', maxR: 26 });
             for (let k = 0; k < 6; k++) G.particles.push({ x: e.x + (Math.random()-0.5)*14, y: e.y + (Math.random()-0.5)*10, vx: (Math.random()-0.5)*18, vy: -34 - Math.random()*28, life: 0.45, maxLife: 0.45, color: k % 2 ? '#a8fcff' : '#48c8ff', size: 2.5 });
@@ -5284,40 +5297,35 @@
       const artKey = (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type === 'darktemplar' ? 'zealot' : e.type === 'dropship' ? 'battlecruiser' : e.type;
       const art = ART_IMG[artKey];
       const _ua = resolveUnitAnimationState(e);
-      const { animState, sheet, sheetBundle, hasMultiFrameSheet, effAng, dir8, facingNorth, flip, moving, stride, fireFrame } = _ua;
-      const bob = (moving && !e.def.flying && !hasMultiFrameSheet) ? Math.abs(stride) * -3.0 : 0;
+      const { animState, sheet, sheetBundle, hasSpriteSheet, hasMultiFrameSheet, effAng, dir8, facingNorth, flip, moving, stride, fireFrame } = _ua;
+      const bob = (moving && !e.def.flying && !hasSpriteSheet) ? Math.abs(stride) * -3.0 : 0;
       const sheetDirection = { rowIdx: _ua.rowIdx, mirrored: _ua.mirrored, direction32: _ua.direction32 };
       if (art || sheet) {
         c.save();
         if (e.cloakTimer > 0 || e.def.permCloak) c.globalAlpha = 0.42;
-        const rkScale = hasMultiFrameSheet ? 0 : (fireFrame === 2 ? 4.8 : (fireFrame === 1 ? 2.2 : 0));
+        const rkScale = hasSpriteSheet ? 0 : (fireFrame === 2 ? 4.8 : (fireFrame === 1 ? 2.2 : 0));
         const rkX = rkScale > 0 ? -Math.cos(effAng) * rkScale : 0;
         const rkY = rkScale > 0 ? -Math.sin(effAng) * rkScale : 0;
-        const dirOffY = hasMultiFrameSheet ? 0 : (facingNorth ? -1.5 : (dir8 === 1 || dir8 === 2 || dir8 === 3 ? 1.0 : 0));
+        const dirOffY = hasSpriteSheet ? 0 : (facingNorth ? -1.5 : (dir8 === 1 || dir8 === 2 || dir8 === 3 ? 1.0 : 0));
         c.translate(Math.floor(x + rkX), Math.floor(y + bob + hoverOff + rkY + dirOffY - 4));
-        if (moving && !e.def.flying && !hasMultiFrameSheet) {
+        if (moving && !e.def.flying && !hasSpriteSheet) {
           c.rotate(stride * 0.075);
           const sq = 1 + Math.abs(stride) * 0.045;
           c.scale(sq, 1 / sq);
-        } else if (fireFrame === 2 && !e.def.flying && !hasMultiFrameSheet) {
+        } else if (fireFrame === 2 && !e.def.flying && !hasSpriteSheet) {
           c.scale(1.06, 0.95);
         }
         if (e.type === 'dropship' && !sheet) c.scale(0.68, 0.68);
         if (e.def.zerg && !sheet) { const br = 1 + Math.sin(G.time * 5 + e.id) * 0.035; c.scale(br, 1 / br); }
         if (sheet ? sheetDirection.mirrored : flip) c.scale(-1, 1);
-        if (sheet && sheet.img) {
+        if (hasSpriteSheet) {
           const fIdx = _ua.frameIdx;
           const rowIdx = sheetDirection.rowIdx;
-          const sc = (Number.isFinite(sheet.scale) && sheet.scale > 0) ? sheet.scale : 1;
-          const dw = Math.max(1, Math.round(sheet.fw * sc));
-          const dh = Math.max(1, Math.round(sheet.fh * sc));
-          const ox = Number.isFinite(sheet.offsetX) ? sheet.offsetX : 0;
-          const oy = Number.isFinite(sheet.offsetY) ? sheet.offsetY : 0;
-          c.drawImage(sheet.img, fIdx * sheet.fw, rowIdx * sheet.fh, sheet.fw, sheet.fh, Math.floor(-dw / 2 + ox), Math.floor(-dh / 2 + oy), dw, dh);
+          c.drawImage(sheet.img, fIdx * sheet.fw, rowIdx * sheet.fh, sheet.fw, sheet.fh, _ua.drawX, _ua.drawY, _ua.dw, _ua.dh);
           if (sheet.maskImg && typeof getTeamColorMaskCanvas === 'function') {
             const tcColor = e.team === TEAM_PLAYER ? (e.def.protoss ? '#48d8ff' : (e.def.zerg ? '#d858ff' : '#3898ff')) : '#ff4040';
             const tcCvs = getTeamColorMaskCanvas(sheet.maskImg, fIdx * sheet.fw, rowIdx * sheet.fh, sheet.fw, sheet.fh, tcColor);
-            if (tcCvs) c.drawImage(tcCvs, Math.floor(-dw / 2 + ox), Math.floor(-dh / 2 + oy), dw, dh);
+            if (tcCvs) c.drawImage(tcCvs, _ua.drawX, _ua.drawY, _ua.dw, _ua.dh);
           }
         } else {
           c.drawImage(art, Math.floor(-art.width / 2), Math.floor(-art.height / 2));
@@ -10885,7 +10893,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-352',
+      version: 'local-353',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11284,7 +11292,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-352',
+      version: 'local-353',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11318,7 +11326,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local352.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local353.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');

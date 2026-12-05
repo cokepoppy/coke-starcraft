@@ -167,9 +167,9 @@ cvs._ctx2d.drawCalls = [];
 T.setSpritePreviewDirection(24);
 assert(cvs._ctx2d.drawCalls.length >= 2, `Preview must draw base + team-color mask (got ${cvs._ctx2d.drawCalls.length})`);
 
-// 6. Audit report remains strictly honest: version local-352, verifiedOriginalSpriteRecords=0
+// 6. Audit report remains strictly honest: version local-353, verifiedOriginalSpriteRecords=0
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-352', `Expected version local-352, got ${rep.version}`);
+assert.strictEqual(rep.version, 'local-353', `Expected version local-353, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalSpriteRecords, 0);
 assert.strictEqual(rep.originalBlizzardSpritesComplete, false);
 
