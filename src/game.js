@@ -1727,6 +1727,47 @@
       effAng, dir8, facingNorth, flip, moving, stride, fireFrame
     };
   }
+  function resolveBuildingAnimationState(e) {
+    const bBundle = (typeof ART_SHEET !== 'undefined' && e && e.type) ? ART_SHEET[e.type] : null;
+    const attackSheet = bBundle && !bBundle.img ? bBundle.attack : null;
+    const attackFps = (attackSheet && Number.isFinite(attackSheet.fps) && attackSheet.fps > 0) ? attackSheet.fps : 12;
+    const attackDuration = (attackSheet && attackSheet.img) ? Math.max(0.001, (Number(attackSheet.frames) || 1) / attackFps) : 0;
+    const attackElapsed = Number(e && e.attackAnimTime) || 0;
+    const attackPlaying = ((Number(e && e.recoil) || 0) > 0.08) || (!!(e && e.attackAnimActive) && attackDuration > 0 && attackElapsed < attackDuration);
+    const animState = attackPlaying ? 'attack' : ((e && e.lifted) ? 'walk' : 'idle');
+    const sheet = bBundle ? (bBundle.img ? bBundle : (bBundle[animState] || bBundle.default || bBundle.idle || null)) : null;
+    const hasSpriteSheet = !!(sheet && sheet.img);
+    const hasMask = !!(sheet && sheet.maskImg);
+    const effAng = (e && e.renderAngle !== undefined) ? e.renderAngle : ((e && e.angle) || 0);
+    const sheetRows = (sheet && sheet.rows) ? sheet.rows : 1;
+    const dir = (sheetRows >= 8 && typeof resolveSpriteSheetDirection === 'function')
+      ? resolveSpriteSheetDirection(effAng, sheetRows)
+      : { rowIdx: 0, mirrored: false, direction32: 0 };
+    const sc = (sheet && Number.isFinite(sheet.scale) && sheet.scale > 0) ? sheet.scale : 1;
+    const dw = hasSpriteSheet ? Math.max(1, Math.round(sheet.fw * sc)) : 0;
+    const dh = hasSpriteSheet ? Math.max(1, Math.round(sheet.fh * sc)) : 0;
+    const ox = (sheet && Number.isFinite(sheet.offsetX)) ? sheet.offsetX : 0;
+    const oy = (sheet && Number.isFinite(sheet.offsetY)) ? sheet.offsetY : 0;
+    const drawX = hasSpriteSheet ? Math.floor(-dw / 2 + ox) : 0;
+    const drawY = hasSpriteSheet ? Math.floor(-dh / 2 + oy) : 0;
+    let frameIdx = 0;
+    if (hasSpriteSheet) {
+      const fTotal = Math.max(1, sheet.frames || 1);
+      const bFps = (Number.isFinite(sheet.fps) && sheet.fps > 0) ? sheet.fps : 12;
+      if (animState === 'attack') {
+        frameIdx = (bBundle && bBundle.attack) ? Math.min(fTotal - 1, Math.floor(attackElapsed * bFps)) : (fTotal - 1);
+      } else if (animState === 'walk') {
+        frameIdx = Math.floor((Number(e && e.walkAnimTime) || 0) * bFps) % fTotal;
+      } else {
+        frameIdx = fTotal >= 2 ? (Math.floor((G.time || 0) * bFps + ((e && e.id) || 0)) % fTotal) : 0;
+      }
+    }
+    return {
+      animState, sheet, sheetBundle: bBundle, hasSpriteSheet, hasMask, frameIdx,
+      rowIdx: dir.rowIdx, mirrored: !!dir.mirrored, direction32: dir.direction32,
+      scale: sc, offsetX: ox, offsetY: oy, dw, dh, drawX, drawY, effAng
+    };
+  }
 
   function spawnResource(kind, x, y, amount) {
     const res = { id: G.nextId++, kind, x, y, r: kind === 'mineral' ? 19 : 29, amount, maxAmount: amount, refineryId: null };
@@ -3324,11 +3365,9 @@
     const baseCd = isSiege ? attacker.def.siegeCooldown : attacker.def.cooldown;
     attacker.cd = baseCd / (attacker.stimTimer > 0 ? 1.6 : 1.0);
     const muzzleAng = Math.atan2(target.y - attacker.y, target.x - attacker.x);
-    if (!attacker.def.isBuilding) {
-      attacker.angle = muzzleAng;
-      attacker.turretAngle = muzzleAng;
-      attacker.renderAngle = muzzleAng;
-    }
+    attacker.angle = muzzleAng;
+    attacker.turretAngle = muzzleAng;
+    attacker.renderAngle = muzzleAng;
     startEntityAttackAnimation(attacker);
     const mx = attacker.x + Math.cos(muzzleAng) * (attacker.def.r + 5);
     const my = attacker.y + Math.sin(muzzleAng) * (attacker.def.r + 5);
@@ -3547,8 +3586,11 @@
           const dCol = e.def.zerg ? 'rgba(136,24,72,0.52)' : (e.def.protoss ? 'rgba(56,168,210,0.42)' : 'rgba(28,24,20,0.55)');
           G.decals.push({ x: e.x, y: e.y, r: e.def.isBuilding ? 24 : 11, color: dCol });
         }
+        const _hasBldgDeathSheet = !!(e.def.isBuilding && typeof ART_SHEET !== 'undefined' && ART_SHEET[e.type] && ART_SHEET[e.type].death && ART_SHEET[e.type].death.img);
+        if ((!e.def.isBuilding || _hasBldgDeathSheet) && G.deathAnims) {
+          G.deathAnims.push({ type: e.type, sheetKey: (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type, team: e.team, x: e.x, y: e.y, r: e.def.r || 14, race: e.def.protoss ? 'protoss' : (e.def.zerg ? 'zerg' : (e.def.mech || e.def.flying ? 'mech' : 'bio')), angle: (e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0)), flip: Math.cos(e.angle || 0) < 0, t: 0, maxT: getEntityDeathClipDuration(e) });
+        }
         if (!e.def.isBuilding) {
-          if (G.deathAnims) G.deathAnims.push({ type: e.type, sheetKey: (e.type === 'tank' && e.sieged) ? 'tank_siege' : e.type, team: e.team, x: e.x, y: e.y, r: e.def.r || 14, race: e.def.protoss ? 'protoss' : (e.def.zerg ? 'zerg' : (e.def.mech || e.def.flying ? 'mech' : 'bio')), angle: (e.renderAngle !== undefined ? e.renderAngle : (e.angle || 0)), flip: Math.cos(e.angle || 0) < 0, t: 0, maxT: getEntityDeathClipDuration(e) });
           if (e.def.protoss) {
             G.ripples.push({ x: e.x, y: e.y, t: 0, maxT: 0.55, color: '#58f4ff', maxR: 26 });
             for (let k = 0; k < 6; k++) G.particles.push({ x: e.x + (Math.random()-0.5)*14, y: e.y + (Math.random()-0.5)*10, vx: (Math.random()-0.5)*18, vy: -34 - Math.random()*28, life: 0.45, maxLife: 0.45, color: k % 2 ? '#a8fcff' : '#48c8ff', size: 2.5 });
@@ -5268,23 +5310,19 @@
           c.restore();
         }
       } else {
-        const bBundle = (typeof ART_SHEET !== 'undefined') ? ART_SHEET[e.type] : null;
-        const bState = (e.recoil > 0.08) ? 'attack' : (e.lifted ? 'walk' : 'idle');
-        const bSheet = bBundle ? (bBundle.img ? bBundle : (bBundle[bState] || bBundle.default || bBundle.idle || null)) : null;
-        if (bSheet && bSheet.img) {
-          const bfTotal = Math.max(1, bSheet.frames || 1);
-          const bFps = (Number.isFinite(bSheet.fps) && bSheet.fps > 0) ? bSheet.fps : 12;
-          const bfIdx = bState === 'attack'
-            ? (bBundle && bBundle.attack ? Math.min(bfTotal - 1, Math.floor((Number(e.attackAnimTime) || 0) * bFps)) : bfTotal - 1)
-            : (bState === 'walk'
-              ? (Math.floor((Number(e.walkAnimTime) || 0) * bFps) % bfTotal)
-              : (bfTotal >= 2 ? (Math.floor((G.time || 0) * bFps + (e.id || 0)) % bfTotal) : 0));
-          const bSc = (Number.isFinite(bSheet.scale) && bSheet.scale > 0) ? bSheet.scale : 1;
-          const bDw = Math.max(1, Math.round(bSheet.fw * bSc));
-          const bDh = Math.max(1, Math.round(bSheet.fh * bSc));
-          const bOx = Number.isFinite(bSheet.offsetX) ? bSheet.offsetX : 0;
-          const bOy = Number.isFinite(bSheet.offsetY) ? bSheet.offsetY : 0;
-          c.drawImage(bSheet.img, bfIdx * bSheet.fw, 0, bSheet.fw, bSheet.fh, Math.floor(x - bDw / 2 + bOx), Math.floor(y + hoverOff - bDh / 2 - 4 + bOy), bDw, bDh);
+        const _ba = resolveBuildingAnimationState(e);
+        if (_ba.hasSpriteSheet) {
+          const bSheet = _ba.sheet;
+          c.save();
+          c.translate(Math.floor(x), Math.floor(y + hoverOff - 4));
+          if (_ba.mirrored) c.scale(-1, 1);
+          c.drawImage(bSheet.img, _ba.frameIdx * bSheet.fw, _ba.rowIdx * bSheet.fh, bSheet.fw, bSheet.fh, _ba.drawX, _ba.drawY, _ba.dw, _ba.dh);
+          if (bSheet.maskImg && typeof getTeamColorMaskCanvas === 'function') {
+            const tcColor = e.team === TEAM_PLAYER ? (e.def.protoss ? '#48d8ff' : (e.def.zerg ? '#d858ff' : '#3898ff')) : '#ff4040';
+            const tcCvs = getTeamColorMaskCanvas(bSheet.maskImg, _ba.frameIdx * bSheet.fw, _ba.rowIdx * bSheet.fh, bSheet.fw, bSheet.fh, tcColor);
+            if (tcCvs) c.drawImage(tcCvs, _ba.drawX, _ba.drawY, _ba.dw, _ba.dh);
+          }
+          c.restore();
         } else {
           const spr = ART_IMG[e.type] || SPRITES[e.type];
           if (spr) c.drawImage(spr, Math.floor(x - spr.width / 2), Math.floor(y + hoverOff - spr.height / 2 - 4));
@@ -10905,7 +10943,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-354',
+      version: 'local-355',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11304,7 +11342,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-354',
+      version: 'local-355',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',
@@ -11338,7 +11376,7 @@
       const blob = new Blob([JSON.stringify(tpl, null, 2)], { type: 'application/json' });
       const u = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = u; a.download = 'starcraft_assets_manifest_template_local354.json';
+      a.href = u; a.download = 'starcraft_assets_manifest_template_local355.json';
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(() => { try { URL.revokeObjectURL(u); } catch (_) {} }, 1500);
       addAlert('📄 已导出 manifest.json 模板（含锚点/缩放/帧率字段）', 'ok');
