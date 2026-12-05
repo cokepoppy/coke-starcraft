@@ -425,8 +425,34 @@
   - **Real Host Chrome (`local-361`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome `isTrusted=true` user gestures, DevTools console, acoustic audibility, and physical mouse hover edge-scroll `isTrusted=true && buttons=0` remain **UNVERIFIED**).
   - **Overall Replication Goal**: Remains **in progress (< 100%)**.
 
+## local-362 (2026-12-05, based on `local-361`)
+- **Restorable Baseline**: `repo_backup_local361/` (exact copy of `local-361`, `CokeStarCraft-main-local-361.zip` SHA-256 `ff513cdb9f9502940c45d5d590b69a12acf362618019a62181314a125049f318`, 41 files, 0 forbidden media). All prior baselines (`baseline/v329.html`, `repo_0703f67/`, `repo_backup_edge1/`, `repo_backup_local331/`..`repo_backup_local361/`) preserved untouched.
+- **Map Edge-Scroll & Bottom HUD/Menu Interaction Fixes (`src/game.js`)**:
+  - **Root Causes Reproduced Failing-First on Unmodified `local-361`**:
+    1. `#top-bar` (`top: 6px; right: 12px; pointer-events: none; gap: 16px`) sits inside the `sy <= 16` top edge-scroll strip, and `'top-bar'` was absent from `EDGE_POINTER_NONE_OVERLAY_IDS`; hovering the gap between resource items passed `document.elementFromPoint()` through to `#game-canvas` and drifted `camY` upward (`700 → 591.168`).
+    2. `EDGE_HUD_BLOCK_SELECTOR` matched `.modal` instead of `.sc-modal` (used by all modals in `index.html`) and omitted `#hud-left-wing`, `#hud-center-bay`, `#hud-right-wing`, `.mini-top-btns`, `#portrait-panel`, and `#edge-diag`; `#edge-diag` (`pointer-events: none`) was also missing from `EDGE_POINTER_NONE_OVERLAY_IDS`.
+    3. `openGameMenu()`, `closeGameMenu()`, `openHelpModal()`, and `openAssetsModal()` did not dismiss active `#cmd-tooltip` / `#cg-tooltip` (where `#cg-tooltip` has `z-index: 950` above `#overlay-screen` `z-index: 50`) or reset armed `G.edgeScrollCandidate` / `G.edgeScrollSince` / `G.edgeScrollArmed` / `G.drag` / `G.miniDragging`.
+  - **Fixes**:
+    - Extended `EDGE_HUD_BLOCK_SELECTOR` with `#hud-left-wing`, `#hud-center-bay`, `#hud-right-wing`, `.mini-top-btns`, `#portrait-panel`, `#edge-diag`, and `.sc-modal`.
+    - Added `'top-bar'` and `'edge-diag'` to `EDGE_POINTER_NONE_OVERLAY_IDS` and handled always-visible `#top-bar` in `isPointerOverVisibleHudOverlay()` fallback mode.
+    - Added `hideHudTooltips()` and `resetEdgeScrollAndDragState()` and invoked them across `openGameMenu()`, `closeGameMenu()`, `openHelpModal()`, and `openAssetsModal()`.
+  - **New Regression Test**: `tests/test_local362_edge_hud_menu_interaction.js` covering blank map 8-dir synthetic hover (Node `vm` harness, `buttons: 0`, bottom 140ms dwell), all HUD/tooltip/minimap/top-bar/edge-diag/sc-modal hover locks, bottom `T SCV 50` button tooltip & click enqueue with zero camera drift, bottom `#btn-sc-menu` / `#btn-menu-resume` tooltip & edge/drag cleanup, and minimap click jump + `pointerup` release.
+- **Audio & Original Asset Boundary**:
+  - Zero MP3/WAV/OGG/GRP/SMK files bundled into Canvas HTML, source ZIP, or Git; IndexedDB untouched; `SFX.allowSynthFallback = false`.
+  - Original Blizzard Terran/Protoss/Zerg BGM, weapon/combat SFX, UI SFX, remaining unit voices, and `.grp`/`.smk` sprites/portraits remain missing (`verifiedOriginalAudioRecords = 0`, `verifiedOriginalSpriteRecords = 0`, `originalBlizzardSpritesComplete = false`). Community CESP voice pack (`CC-BY-NC-4.0`) and unlicensed Marine/Stim mirror were NOT re-uploaded or mapped into BGM/SFX slots.
+- **Verification Scope (Strict Separation)**:
+  - **Node `vm` Unit-Test & Synthetic Harness (NOT real Chrome physical mouse hover / NOT acoustic audibility)**: `node --check src/game.js` PASS; `tests/test_local362_edge_hud_menu_interaction.js` failed on unmodified `local-361` (`camY drifted to 591.168 on top-bar-gap-passthrough`) and PASS after fix; `node tests/run_all.js` passed all 32 exported test runs (`test_local362`..`test_local335` + 3× `test_0703f67_edge.js`) + boot smoke BOTH without audio env vars AND with `CESP_ZIP_PATH` (`CC-BY-NC-4.0`), plus clean `/tmp` unzip execution; 2× deterministic `pack_0703f67.py` builds identical with 0 forbidden media files.
+  - **Real Host Chrome (`local-362`)**: **UNVERIFIED** (MicroVM sandbox has no host Chrome; real Chrome physical mouse pure hover `isTrusted=true && buttons=0`, HUD hover lock in real Chrome, DevTools console, and acoustic audibility remain **UNVERIFIED**).
+  - **Overall Replication Goal**: Remains **in progress (< 100%)**.
+
 ## Codex Independent Verification (`local-361`, 2026-12-06)
-- Independently downloaded and checked `CokeStarCraft-main-local-361.zip`: SHA-256 `ff513cdb9f9502940c45d5d590b69a12acf362618019a62181314a125049f318`, 41 files, no audio or sprite binaries.
-- On a clean extraction and the synchronized source tree, `node --check src/game.js` passed; `node tests/run_all.js` passed 31/31 runs plus the Node VM boot smoke, both without audio environment variables and with the existing CESP archive (`CESP_ZIP_PATH`).
-- Reproduced the reported pre-fix failure by injecting the local-361 test into the unmodified local-360 archive: `finishMatch(true) must stop pre-endgame node #1 (rifle)`.
-- Reviewed `finishMatch()` stopping BGM and active playback before the victory/defeat fanfare. Real Chrome gameplay, audible output, and physical-mouse hover remain **UNVERIFIED**.
+- Downloaded ZIP SHA-256 matched `ff513cdb9f9502940c45d5d590b69a12acf362618019a62181314a125049f318`; 41 files, no media binaries.
+- `node --check src/game.js` and `node tests/run_all.js` passed 31/31 runs plus Node VM boot smoke in a clean extraction and the synchronized repository, both without audio variables and with the existing CESP archive.
+- Reproduced the pre-fix failure on the unmodified local-360 archive: `finishMatch(true) must stop pre-endgame node #1 (rifle)`.
+- Real host Chrome, physical hover, and audible output remained **UNVERIFIED**.
+
+## Codex Independent Verification (`local-362`, 2026-12-06)
+- Downloaded ZIP SHA-256 matched `5d244cd881c3c1652f75f15d4ca86e6a1605c5fdebdac080c05af8f92c64fdf0`; 42 files, no media binaries or unsafe archive paths.
+- `node --check src/game.js` passed. `node tests/run_all.js` passed 32/32 runs plus Node VM boot smoke on a clean extraction and the synchronized repository, both without audio variables and with the existing CESP archive.
+- Reproduced the new test failure on the unmodified local-361 baseline: HUD camera lock drifted to `591.168` for `top-bar-gap-passthrough`. Reviewed the source diff; it adds HUD overlay coverage, top-bar pointer-event fallback, and tooltip/drag reset on menu/modal transitions.
+- Gemini's edge/HUD checks are Node VM synthetic events. Real host Chrome, physical hover, and direct bottom-menu interaction remain **UNVERIFIED**.

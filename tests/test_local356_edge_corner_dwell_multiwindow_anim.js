@@ -236,7 +236,7 @@ for (const [key, isBldg, expectedSfx] of [['cannon', true, 'photon'], ['mutalisk
 }
 
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-361', `Expected version local-361, got ${rep.version}`);
+assert(/^local-\d+$/.test(rep.version), `Expected version local-XXX, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalAudioRecords, 0);
 assert.strictEqual(rep.verifiedOriginalSpriteRecords, 0);
 

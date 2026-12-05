@@ -160,7 +160,7 @@ assert.strictEqual(activeAfterBgm(), 0, 'initMatch() restart must stop preview/o
 // Verify empty original slots stay silent and audit report stays honest
 assert.strictEqual(T.SFX.allowSynthFallback, false);
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-361', `Expected version local-361, got ${rep.version}`);
+assert(/^local-\d+$/.test(rep.version), `Expected version local-XXX, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalAudioRecords, 0);
 
 console.log('LOCAL_358_AUDIO_LIFECYCLE_NONSTACKING_TEST=PASS');

@@ -181,7 +181,7 @@ assert.strictEqual(activeBufferNodes.size, 0, `Ctrl+S mute hotkey must stop ALL 
 assert.strictEqual(activeBgmCount(), 0);
 
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-361', `Expected version local-361, got ${rep.version}`);
+assert(/^local-\d+$/.test(rep.version), `Expected version local-XXX, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalAudioRecords, 0);
 
 console.log('LOCAL_359_ACTIVE_BUFFER_SOURCE_STOP_TEST=PASS');

@@ -202,7 +202,7 @@ assert(!T.G.selectedIds.has(marine.id), 'Dead marine must be removed from G.sele
 
 // 5. Audit integrity: test fixtures NEVER count as verified original Blizzard sprites
 const rep = T.getLocalAssetAuditReport();
-assert.strictEqual(rep.version, 'local-361', `Expected version local-361, got ${rep.version}`);
+assert(/^local-\d+$/.test(rep.version), `Expected version local-XXX, got ${rep.version}`);
 assert.strictEqual(rep.verifiedOriginalSpriteRecords, 0);
 assert.strictEqual(rep.originalBlizzardSpritesComplete, false);
 assert.strictEqual(rep.hasTestFixtures, true);

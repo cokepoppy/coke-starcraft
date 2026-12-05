@@ -1514,8 +1514,8 @@
     const mapH = G.mapViewportH || getMapViewportHeight();
     return Math.max(0, MAP_H - mapH);
   }
-  const EDGE_HUD_BLOCK_SELECTOR = '#console-shell, #cg-tabs, #cmd-panel, .cmd-btn, #minimap-frame, #minimap-canvas, #info-panel, #portrait-col, #top-left-bar, #top-bar, #obs-panel, #mission-hud, #sandbox-bar, #edge-diag-panel, #overlay-screen, .modal, #cmd-tooltip, #cg-tooltip, #build-banner, #radio-sub, #alert-feed, #pause-banner, #cheat-bar, #nuke-banner, button, input, select, textarea, a, [role="button"]';
-  const EDGE_POINTER_NONE_OVERLAY_IDS = ['cmd-tooltip', 'cg-tooltip', 'build-banner', 'radio-sub', 'alert-feed', 'pause-banner', 'nuke-banner'];
+  const EDGE_HUD_BLOCK_SELECTOR = '#console-shell, #hud-left-wing, #hud-center-bay, #hud-right-wing, .mini-top-btns, #cg-tabs, #cmd-panel, .cmd-btn, #minimap-frame, #minimap-canvas, #info-panel, #portrait-col, #portrait-panel, #top-left-bar, #top-bar, #obs-panel, #mission-hud, #sandbox-bar, #edge-diag, #edge-diag-panel, #overlay-screen, .modal, .sc-modal, #cmd-tooltip, #cg-tooltip, #build-banner, #radio-sub, #alert-feed, #pause-banner, #cheat-bar, #nuke-banner, button, input, select, textarea, a, [role="button"]';
+  const EDGE_POINTER_NONE_OVERLAY_IDS = ['top-bar', 'edge-diag', 'cmd-tooltip', 'cg-tooltip', 'build-banner', 'radio-sub', 'alert-feed', 'pause-banner', 'nuke-banner'];
   function isPointerOverVisibleHudOverlay(clientX, clientY) {
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return false;
     const cRect = canvas.getBoundingClientRect();
@@ -1527,7 +1527,9 @@
         const cs = window.getComputedStyle(el);
         if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
       } else {
-        const shown = !!(el.style && el.style.display && el.style.display !== 'none') ||
+        const alwaysVisibleBar = (EDGE_POINTER_NONE_OVERLAY_IDS[i] === 'top-bar') && !(el.classList && el.classList.contains && el.classList.contains('hidden'));
+        const shown = alwaysVisibleBar ||
+          !!(el.style && el.style.display && el.style.display !== 'none') ||
           !!(el.classList && el.classList.contains && el.classList.contains('visible'));
         if (!shown) continue;
       }
@@ -9710,10 +9712,25 @@
     if (army.length === 0) { addAlert('目前没有可编队的战斗部队', 'warn'); return; }
     G.selectedResId = null; G.selectedIds = new Set(army.map(u => u.id)); const cx = army.reduce((a, u) => a + u.x, 0) / army.length, cy = army.reduce((a, u) => a + u.y, 0) / army.length; centerCameraOn(cx, cy); SFX.click(); recordAction(); refreshHud();
   }
+  function hideHudTooltips() {
+    document.getElementById('cmd-tooltip')?.classList?.remove('visible');
+    const cgTip = document.getElementById('cg-tooltip');
+    if (cgTip && cgTip.style) cgTip.style.display = 'none';
+  }
+  function resetEdgeScrollAndDragState() {
+    G.edgeScrollCandidate = '';
+    G.edgeScrollSince = 0;
+    G.edgeScrollArmed = false;
+    G.drag.active = false;
+    G.drag.panning = false;
+    G.miniDragging = false;
+  }
   function openGameMenu() {
     refreshSaveSlotLabel();
     if (!G.running) return;
     G.paused = true;
+    hideHudTooltips();
+    resetEdgeScrollAndDragState();
     if (typeof SFX !== 'undefined' && typeof SFX.stopAllPlayback === 'function') SFX.stopAllPlayback(false);
     document.getElementById('modal-start').style.display = 'none';
     document.getElementById('modal-end').style.display = 'none';
@@ -9729,6 +9746,8 @@
   }
   function closeGameMenu() {
     G.paused = false;
+    hideHudTooltips();
+    resetEdgeScrollAndDragState();
     document.getElementById('modal-menu').style.display = 'none';
     document.getElementById('overlay-screen').classList.add('hidden');
     syncPauseBanner();
@@ -10010,6 +10029,7 @@
   function openHelpModal(defaultTab = 'guide') {
     SFX.unlock(); SFX.click();
     if (G.running) G.paused = true;
+    hideHudTooltips(); resetEdgeScrollAndDragState();
     ['modal-start', 'modal-menu', 'modal-end', 'modal-objectives', 'modal-log', 'modal-assets'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
     document.getElementById('modal-help').style.display = 'block';
     document.getElementById('overlay-screen').classList.remove('hidden');
@@ -10408,6 +10428,7 @@
   function openAssetsModal() {
     SFX.unlock(); SFX.click();
     if (G.running) G.paused = true;
+    hideHudTooltips(); resetEdgeScrollAndDragState();
     ['modal-start','modal-menu','modal-end','modal-help','modal-objectives','modal-log'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
     const ma = document.getElementById('modal-assets'); if (ma) ma.style.display = 'block';
     const sb = document.getElementById('slider-bgm-vol'), vb = document.getElementById('val-bgm-vol');
@@ -11088,7 +11109,7 @@
     const verifiedOriginalSpriteCount = spriteStateRecs.filter(r => r.provenanceStatus === 'verified_original').length;
     const testFixtureSpriteCount = spriteRecs.filter(r => r && r.isTestFixture).length;
     return {
-      version: 'local-361',
+      version: 'local-362',
       generatedAt: new Date().toISOString(),
       hostChromeVerified: false,
       originalBlizzardAudioComplete: false,
@@ -11487,7 +11508,7 @@
   function buildLocalAssetsManifestTemplate() {
     return {
       schemaVersion: 'starcraft-web-local-assets-v1',
-      version: 'local-361',
+      version: 'local-362',
       sourceUrl: '',
       rightsHolder: 'Blizzard Entertainment (local user-owned copy only; unverified by default)',
       license: 'unverified_local',

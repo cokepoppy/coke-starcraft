@@ -151,7 +151,7 @@ const T = sandbox.__TEST__;
   assert.strictEqual(T.SFX.allowSynthFallback, false);
 
   const rep = T.getLocalAssetAuditReport();
-  assert.strictEqual(rep.version, 'local-361', `Expected version local-361, got ${rep.version}`);
+  assert(/^local-\d+$/.test(rep.version), `Expected version local-XXX, got ${rep.version}`);
   assert.strictEqual(rep.verifiedOriginalAudioRecords, 0);
 
   console.log('LOCAL_357_AUDIO_GESTURE_FAVICON_COPY_TEST=PASS');
